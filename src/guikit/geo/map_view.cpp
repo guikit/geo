@@ -567,9 +567,6 @@ MapViewScope MapView::Open(
     const SceneOptions sceneOpts{
         .worldSize = Vec2{worldSize, worldSize},
         .backgroundStyle = SceneBackground::Solid,
-        .width = safeOpts.width,
-        .height = safeOpts.height,
-        .minHeight = safeOpts.minHeight,
         .minZoom = safeOpts.minZoom,
         .maxZoom = safeOpts.maxZoom,
         .zoomStep = safeOpts.zoomStep,
@@ -582,11 +579,14 @@ MapViewScope MapView::Open(
         .inspectorPlacement = SceneInspectorPlacement::TopLeft,
         .inspectorOffset = safeOpts.showBorderRulers ? Vec2{80.0f, 20.0f} : Vec2{4.0f, 0.0f},
         .clampToWorld = safeOpts.clampToWorld,
-        .background = safeOpts.background,
-        .border = safeOpts.border,
         .tooltip = safeOpts.tooltip,
+        .disabled = safeOpts.disabled,
         .size = safeOpts.size,
-        .disabled = safeOpts.disabled
+        .width = safeOpts.width,
+        .height = safeOpts.height,
+        .minHeight = safeOpts.minHeight,
+        .background = safeOpts.background,
+        .border = safeOpts.border
     };
 
     SceneScope scene = guikit::OpenSceneWithId(ctx, id, sceneOpts);
