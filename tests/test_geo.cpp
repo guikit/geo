@@ -127,7 +127,7 @@ void TestMapViewWidgetWorkflow() {
             .height = SizeMode::Stretch
         })) {
             map.DrawGeoLine({53.8900, 9.1433}, {54.1825, 7.8853}, Color(232, 121, 249, 220), 1.8f);
-            map.DrawSeamark({54.1825, 7.8853}, {
+            (void)map.DrawSeamark({54.1825, 7.8853}, {
                 .id = "WP-HELGOLAND",
                 .title = "Helgoland Light",
                 .category = "IALA Lighthouse"
@@ -425,7 +425,7 @@ void TestPanelSashAndBodyOcclusionOverMapViewAndScene() {
     renderBellhopLayout();
     CHECK(mapScopeHovered == false);
 
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     renderBellhopLayout();
     CHECK(mapRawClicked == false);
     CHECK(mapScopeClicked == false);
@@ -438,43 +438,43 @@ void TestPanelSashAndBodyOcclusionOverMapViewAndScene() {
     CHECK(mapScopeClicked == false);
     CHECK(mapPanning == false);
 
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     renderBellhopLayout();
     renderBellhopLayout();
     CHECK(keel::abs(bottomRect.h - 240.0f) < 2.0f);
 
     // 2. Click inside BottomPanel body, Left Sidebar body, and Right Sidebar body -> MapView never reacts!
     ui.OnMouseMove({ 300.0f, 500.0f }); // Inside BottomPanel
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     renderBellhopLayout();
     CHECK(mapRawClicked == false);
     CHECK(mapScopeClicked == false);
     CHECK(mapScopeHovered == false);
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     renderBellhopLayout();
 
     ui.OnMouseMove({ 80.0f, 200.0f }); // Inside Left Sidebar
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     renderBellhopLayout();
     CHECK(mapRawClicked == false);
     CHECK(mapScopeClicked == false);
     CHECK(mapScopeHovered == false);
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     renderBellhopLayout();
 
     ui.OnMouseMove({ 700.0f, 200.0f }); // Inside Right Sidebar
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     renderBellhopLayout();
     CHECK(mapRawClicked == false);
     CHECK(mapScopeClicked == false);
     CHECK(mapScopeHovered == false);
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     renderBellhopLayout();
 
     // 3. Click on Right Sidebar splitter sash protruding 4px leftward into MapView (x = 616.0f < 620.0f)
     // MapView must NOT see click or pan, and Right Sidebar must resize from 180px to 240px!
     ui.OnMouseMove({ 616.0f, 200.0f });
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     renderBellhopLayout();
     CHECK(mapRawClicked == false);
     CHECK(mapScopeClicked == false);
@@ -484,7 +484,7 @@ void TestPanelSashAndBodyOcclusionOverMapViewAndScene() {
     renderBellhopLayout();
     CHECK(mapPanning == false);
 
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     renderBellhopLayout();
     renderBellhopLayout();
     CHECK(keel::abs(rightSidebarRect.w - 240.0f) < 2.0f);
@@ -492,12 +492,12 @@ void TestPanelSashAndBodyOcclusionOverMapViewAndScene() {
     // 4. Click on child Button inside Card inside MapView -> Button clicks, MapView canvas does NOT click!
     CHECK(childBtnRect.w > 20.0f && childBtnRect.h > 15.0f);
     ui.OnMouseMove(childBtnRect.Center());
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     renderBellhopLayout();
     CHECK(mapRawClicked == false);
     CHECK(mapScopeClicked == false);
     CHECK(mapScopeHovered == false);
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     renderBellhopLayout();
     CHECK(childBtnClicked == true);
     CHECK(mapRawClicked == false);
@@ -512,12 +512,12 @@ void TestPanelSashAndBodyOcclusionOverMapViewAndScene() {
 
     // 6. Clicking on unoccluded MapView canvas DOES fire mapRawClicked and mapScopeClicked
     ui.OnMouseMove({ 350.0f, 220.0f });
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     renderBellhopLayout();
     CHECK(mapScopeHovered == true);
     CHECK(mapRawClicked == true);
     CHECK(mapScopeClicked == true);
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     renderBellhopLayout();
 
     // 7. GIS Isobath (DEPCNT) Hover Occlusion:
@@ -887,9 +887,9 @@ void TestGisFeatureSelectionAndEmptyClickDeselect() {
     // 1. Click directly on the buoy -> selects it
     ui.OnMouseMove(buoyScreenPos);
     runFrame();
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     runFrame();
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     runFrame();
     runFrame();
     CHECK(selectedUid != 0u);
@@ -899,11 +899,11 @@ void TestGisFeatureSelectionAndEmptyClickDeselect() {
     const Vec2 emptyPos{buoyScreenPos.x + 180.0f, buoyScreenPos.y + 120.0f};
     ui.OnMouseMove(emptyPos);
     runFrame();
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     runFrame();
     ui.OnMouseMove({emptyPos.x + 60.0f, emptyPos.y + 40.0f});
     runFrame();
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     runFrame();
     runFrame();
     CHECK(selectedUid == pickedUid);
@@ -912,9 +912,9 @@ void TestGisFeatureSelectionAndEmptyClickDeselect() {
     const Vec2 emptyClickPos{200.0f, 160.0f};
     ui.OnMouseMove(emptyClickPos);
     runFrame();
-    ui.OnMouseDown(1);
+    ui.OnMouseDown(guikit::MouseButton::Left);
     runFrame();
-    ui.OnMouseUp(1);
+    ui.OnMouseUp(guikit::MouseButton::Left);
     runFrame();
     runFrame();
     CHECK(selectedUid == 0u);

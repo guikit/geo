@@ -181,7 +181,7 @@ public:
     [[nodiscard]] SceneScope& GetScene() noexcept { return m_scene; }
     [[nodiscard]] const SceneScope& GetScene() const noexcept { return m_scene; }
     [[nodiscard]] bool IsHovered() const noexcept { return m_scene.IsHovered(); }
-    [[nodiscard]] bool WasClicked(keel::i32 button = 1) const noexcept { return m_scene.WasClicked(button); }
+    [[nodiscard]] bool WasClicked(MouseButton button = MouseButton::Left) const noexcept { return m_scene.WasClicked(button); }
     [[nodiscard]] keel::ArrayRef<SceneItemInfo> GetItems() const noexcept { return m_scene.GetItems(); }
     [[nodiscard]] const SceneItemInfo* GetHoveredItem() const noexcept { return m_scene.GetHoveredItem(); }
     [[nodiscard]] keel::usize GetSelectedCount() const noexcept { return m_scene.GetSelectedCount(); }
