@@ -810,9 +810,9 @@ public:
         bar.distanceValue = niceMeters;
         bar.screenPixels = keel::as<keel::f32>(niceMeters / metersPerPixel);
         if (niceMeters >= 1000.0) {
-            keel::format_buf(bar.label, sizeof(bar.label), "%.0f km", niceMeters / 1000.0);
+            (void)keel::format_buf(bar.label, sizeof(bar.label), "%.0f km", niceMeters / 1000.0);
         } else {
-            keel::format_buf(bar.label, sizeof(bar.label), "%.0f m", niceMeters);
+            (void)keel::format_buf(bar.label, sizeof(bar.label), "%.0f m", niceMeters);
         }
         return bar;
     }
@@ -835,7 +835,7 @@ public:
             }
             bar.distanceValue = niceNm;
             bar.screenPixels = keel::as<keel::f32>((niceNm * kMetersPerNauticalMile) / metersPerPixel);
-            keel::format_buf(bar.label, sizeof(bar.label), "%.0f NM", niceNm);
+            (void)keel::format_buf(bar.label, sizeof(bar.label), "%.0f NM", niceNm);
         } else {
             // Sub-mile nautical scale in cables (1 NM = 10 cables = 1852 m)
             const keel::f64 maxCables = keel::max(0.1, maxNm * 10.0);
@@ -846,7 +846,7 @@ public:
 
             bar.distanceValue = niceCables * 0.1;
             bar.screenPixels = keel::as<keel::f32>((bar.distanceValue * kMetersPerNauticalMile) / metersPerPixel);
-            keel::format_buf(bar.label, sizeof(bar.label), "%.1f NM (%.0f cab)", bar.distanceValue, niceCables);
+            (void)keel::format_buf(bar.label, sizeof(bar.label), "%.1f NM (%.0f cab)", bar.distanceValue, niceCables);
         }
         return bar;
     }

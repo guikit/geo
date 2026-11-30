@@ -664,21 +664,21 @@ void TestGisTileCacheAndTileSourceLambda() {
     }
     {
 #if __has_include("keel/http.h")
-        const auto parsedHttps = keel::parse_url("https://tile.openstreetmap.org/14/9532/5841.png");
-        CHECK(parsedHttps.valid && parsedHttps.is_secure && !parsedHttps.is_websocket);
-        CHECK(parsedHttps.host == "tile.openstreetmap.org" && parsedHttps.port == 443);
-        CHECK(parsedHttps.path_and_query == "/14/9532/5841.png");
+        const auto parsedHttps = keel::http::parse_url("https://tile.openstreetmap.org/14/9532/5841.png");
+        CHECK(parsedHttps.is_ok() && parsedHttps->is_secure && !parsedHttps->is_websocket);
+        CHECK(parsedHttps->host == "tile.openstreetmap.org" && parsedHttps->port == 443);
+        CHECK(parsedHttps->path_and_query == "/14/9532/5841.png");
 
-        const auto parsedWss = keel::parse_url("wss://ais.stream.local:8443/live?v=2");
-        CHECK(parsedWss.valid && parsedWss.is_secure && parsedWss.is_websocket);
-        CHECK(parsedWss.host == "ais.stream.local" && parsedWss.port == 8443);
-        CHECK(parsedWss.path_and_query == "/live?v=2");
+        const auto parsedWss = keel::http::parse_url("wss://ais.stream.local:8443/live?v=2");
+        CHECK(parsedWss.is_ok() && parsedWss->is_secure && parsedWss->is_websocket);
+        CHECK(parsedWss->host == "ais.stream.local" && parsedWss->port == 8443);
+        CHECK(parsedWss->path_and_query == "/live?v=2");
 
-        keel::HttpClient http("GuiKit-Test/1.0");
-        CHECK(!keel::HttpClient::backend_name().empty());
+        keel::http::HttpClient http("GuiKit-Test/1.0");
+        CHECK(!keel::http::HttpClient::backend_name().empty());
 
-        keel::WebSocketClient ws;
-        CHECK(ws.state() == keel::WebSocketState::Disconnected);
+        keel::http::WebSocketClient ws;
+        CHECK(ws.state() == keel::http::WebSocketState::Disconnected);
 #endif
 
         static constexpr keel::u8 kSample1x1Png[] = {

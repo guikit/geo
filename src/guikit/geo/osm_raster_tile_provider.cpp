@@ -29,11 +29,12 @@ bool DecodePngAndScaleToRgba(
     keel::u32 srcW = 0;
     keel::u32 srcH = 0;
     keel::Array<keel::u32> srcRgba;
-    keel::usize srcPx = 0;
     if (!guikit::DecodeImageFromMemory(pngBytes, srcW, srcH, srcRgba) ||
-        srcW == 0 || srcH == 0 ||
-        !keel::checked_mul<keel::usize>(srcW, srcH, srcPx) ||
-        srcRgba.size() != srcPx) {
+        srcW == 0 || srcH == 0) {
+        return false;
+    }
+    const auto srcPxOpt = keel::checked_mul<keel::usize>(srcW, srcH);
+    if (!srcPxOpt || srcRgba.size() != *srcPxOpt) {
         return false;
     }
 
@@ -43,11 +44,11 @@ bool DecodePngAndScaleToRgba(
         return true;
     }
 
-    keel::usize targetPx = 0;
-    if (!keel::checked_mul<keel::usize>(targetSizePx, targetSizePx, targetPx)) {
+    const auto targetPxOpt = keel::checked_mul<keel::usize>(targetSizePx, targetSizePx);
+    if (!targetPxOpt) {
         return false;
     }
-    outRgba.resize(targetPx);
+    outRgba.resize(*targetPxOpt);
 
     // Fast 2x2 box filter path when downscaling by exact 2x (e.g. 256x256 -> 128x128)
     if (srcW == targetSizePx * 2u && srcH == targetSizePx * 2u) {
@@ -197,11 +198,11 @@ public:
         }
 
         // 2. Clean cartographic fallback if offline or in headless test environment without internet
-        keel::usize expectedPx = 0;
+        const auto expectedPxOpt = keel::checked_mul<keel::usize>(normKey.tileSizePx, normKey.tileSizePx);
         const bool isFallback =
             !decoded ||
-            !keel::checked_mul<keel::usize>(normKey.tileSizePx, normKey.tileSizePx, expectedPx) ||
-            tileImg->rgbaPixels.size() != expectedPx;
+            !expectedPxOpt ||
+            tileImg->rgbaPixels.size() != *expectedPxOpt;
         if (isFallback) {
             SynthesizeCartographicFallbackTile(normKey, tileImg->rgbaPixels);
         }
@@ -274,31 +275,33 @@ private:
 
         char urlBuf[128];
         const auto urlRef = keel::format_buf(urlBuf, "https://tile.openstreetmap.org/%d/%d/%d.png", z, x, y);
-        keel::HttpRequest req{};
+        keel::http::HttpRequest req{};
         req.url = keel::String::from(urlRef);
-        req.method = keel::HttpMethod::Get;
+        req.method = keel::http::HttpMethod::Get;
         req.user_agent = keel::String::from("Hackionics-MarineGIS/1.0 (+https://openstreetmap.org)");
         req.connect_timeout_ms = 2000;
         req.read_timeout_ms = 2500;
         req.max_response_bytes = 4u * 1024u * 1024u;
 
-        keel::HttpResponse resp = m_httpClient.execute(req);
-        if (resp.succeeded() && resp.body.size() >= 32 &&
-            resp.body[0] == 0x89 && resp.body[1] == 'P' && resp.body[2] == 'N' && resp.body[3] == 'G') {
-            (void)keel::fs_create_dirs(dirPath.as_ref());
+        if (auto respRes = m_httpClient.execute(req); respRes.is_ok()) {
+            keel::http::HttpResponse& resp = respRes.value();
+            if (resp.is_success() && resp.body.size() >= 32 &&
+                resp.body[0] == 0x89 && resp.body[1] == 'P' && resp.body[2] == 'N' && resp.body[3] == 'G') {
+                (void)keel::fs_create_dirs(dirPath.as_ref());
 
-            // Atomic write via temporary file + rename so concurrent readers never observe partial PNGs
-            const keel::u64 tmpId = m_accessCounter.fetch_add(1u, keel::MemoryOrder::Relaxed);
-            const auto tmpPath = keel::format("%s/%d.tmp.%llu.png", dirPath.as_ref(), y, tmpId);
-            const keel::StringRef tmpPathRef = tmpPath.as_ref();
-            if (!keel::fs_write_file(tmpPathRef, resp.body)) {
-                if (keel::fs_rename(tmpPathRef, diskPathRef)) {
+                // Atomic write via temporary file + rename so concurrent readers never observe partial PNGs
+                const keel::u64 tmpId = m_accessCounter.fetch_add(1u, keel::MemoryOrder::Relaxed);
+                const auto tmpPath = keel::format("%s/%d.tmp.%llu.png", dirPath.as_ref(), y, tmpId);
+                const keel::StringRef tmpPathRef = tmpPath.as_ref();
+                if (keel::fs_write_file(tmpPathRef, resp.body).is_ok()) {
+                    if (keel::fs_rename(tmpPathRef, diskPathRef).is_err()) {
+                        (void)keel::fs_remove(tmpPathRef);
+                    }
+                } else {
                     (void)keel::fs_remove(tmpPathRef);
                 }
-            } else {
-                (void)keel::fs_remove(tmpPathRef);
+                return keel::move(resp.body);
             }
-            return keel::move(resp.body);
         }
 
         m_lastNetworkFailureMs.store(nowMs, keel::MemoryOrder::Relaxed);
@@ -310,12 +313,12 @@ private:
         keel::Array<keel::u32>& outRgba
     ) {
         const keel::u32 sz = key.tileSizePx;
-        keel::usize numPx = 0;
-        if (!keel::checked_mul<keel::usize>(sz, sz, numPx)) {
+        const auto numPxOpt = keel::checked_mul<keel::usize>(sz, sz);
+        if (!numPxOpt) {
             outRgba.clear();
             return;
         }
-        outRgba.resize(numPx);
+        outRgba.resize(*numPxOpt);
 
         const bool evenChecker = ((key.x + key.y) & 1) == 0;
         const keel::u8 baseR = evenChecker ? 236 : 231;
@@ -344,7 +347,7 @@ private:
     }
 
     keel::String m_cacheDir;
-    keel::HttpClient m_httpClient;
+    keel::http::HttpClient m_httpClient;
     mutable keel::Mutex m_mutex{};
     mutable keel::LruCache<SlippyTileKey, CacheEntry, 32, SlippyTileKeyHash> m_ramCache{};
     mutable keel::Atomic<keel::u64> m_accessCounter{1};

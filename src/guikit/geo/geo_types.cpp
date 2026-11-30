@@ -1560,11 +1560,11 @@ public:
         tileImg->height = normKey.tileSizePx;
 
         const keel::u32 sz = normKey.tileSizePx;
-        keel::usize numPx = 0;
-        if (!keel::checked_mul<keel::usize>(sz, sz, numPx)) {
+        const auto numPxOpt = keel::checked_mul<keel::usize>(sz, sz);
+        if (!numPxOpt) {
             return {};
         }
-        tileImg->rgbaPixels.resize(numPx);
+        tileImg->rgbaPixels.resize(*numPxOpt);
 
         const bool evenChecker = ((normKey.x + normKey.y) & 1) == 0;
         const keel::u8 baseR = evenChecker ? 236 : 231;

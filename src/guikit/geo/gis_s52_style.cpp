@@ -842,8 +842,10 @@ void BlendPremulTileOntoOpaqueComposite(
     keel::u8 layerOpacity,
     keel::u32 tileSizePx
 ) noexcept {
-    keel::usize kNumPx = 0;
-    if (layerOpacity == 0 || !keel::checked_mul<keel::usize>(tileSizePx, tileSizePx, kNumPx)) return;
+    if (layerOpacity == 0) return;
+    const auto numPxOpt = keel::checked_mul<keel::usize>(tileSizePx, tileSizePx);
+    if (!numPxOpt) return;
+    const keel::usize kNumPx = *numPxOpt;
 
     if (layerOpacity == 255) {
         for (keel::usize i = 0; i < kNumPx; ++i) {
@@ -890,8 +892,10 @@ void BlendStraightRgbaBasemapOntoComposite(
     keel::u8 basemapOpacity,
     keel::u32 tileSizePx
 ) noexcept {
-    keel::usize kNumPx = 0;
-    if (basemapOpacity == 0 || !keel::checked_mul<keel::usize>(tileSizePx, tileSizePx, kNumPx)) return;
+    if (basemapOpacity == 0) return;
+    const auto numPxOpt = keel::checked_mul<keel::usize>(tileSizePx, tileSizePx);
+    if (!numPxOpt) return;
+    const keel::usize kNumPx = *numPxOpt;
 
     if (basemapOpacity == 255) {
         for (keel::usize i = 0; i < kNumPx; ++i) {
@@ -956,11 +960,12 @@ void RasterizeCandidatesToPixels(
     const keel::f32 invSpanV = tileSizeF / cb.spanV;
 
     outHasAnyGeometry = false;
-    keel::usize numTilePx = 0;
-    if (!keel::checked_mul<keel::usize>(tileSizePx, tileSizePx, numTilePx)) {
+    const auto numTilePxOpt = keel::checked_mul<keel::usize>(tileSizePx, tileSizePx);
+    if (!numTilePxOpt) {
         GetTilePixelPool().Recycle(outPixels);
         return;
     }
+    const keel::usize numTilePx = *numTilePxOpt;
     auto ensureCanvasTargeted = [&]() {
         if (!outHasAnyGeometry) {
             GetTilePixelPool().AcquireFilled(outPixels, numTilePx, 0u);

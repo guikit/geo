@@ -797,8 +797,7 @@ void PerLayerTileCacheManager::SyncConfig(const GisRenderConfig& cfg, guikit::Ma
     if (newTileSize != m_tileSizePx || crs != m_activeCrs) {
         GetAsyncStreamer().ClearAndBumpEpoch();
         Clear();
-        keel::usize newNumTilePx = 0;
-        (void)keel::checked_mul<keel::usize>(newTileSize, newTileSize, newNumTilePx);
+        const keel::usize newNumTilePx = keel::checked_mul<keel::usize>(newTileSize, newTileSize).value_or(0u);
         GetTilePixelPool().Clear(newNumTilePx);
         m_tileSizePx = newTileSize;
         m_activeCrs = crs;
@@ -1116,13 +1115,14 @@ CompositeTile& PerLayerTileCacheManager::BuildCompositeTile(
             frameTick
         );
     }
-    keel::usize numTilePx = 0;
-    if (!keel::checked_mul<keel::usize>(m_tileSizePx, m_tileSizePx, numTilePx)) {
+    const auto numTilePxOpt = keel::checked_mul<keel::usize>(m_tileSizePx, m_tileSizePx);
+    if (!numTilePxOpt) {
         CompositeTile& comp = m_compositeTiles.get_or_insert(key);
         comp.pixels.clear();
         comp.isComplete = false;
         return comp;
     }
+    const keel::usize numTilePx = *numTilePxOpt;
     CompositeTile& comp = m_compositeTiles.get_or_insert(key);
     GetTilePixelPool().AcquireFilled(comp.pixels, numTilePx, bgPx);
     comp.normQueryBox = normQueryBox;
@@ -1155,10 +1155,11 @@ bool PerLayerTileCacheManager::SeedFallbackFromHierarchy(
     keel::u32 bgPx,
     keel::u64 frameTick
 ) {
-    keel::usize numTilePx = 0;
-    if (!keel::checked_mul<keel::usize>(m_tileSizePx, m_tileSizePx, numTilePx)) {
+    const auto numTilePxOpt = keel::checked_mul<keel::usize>(m_tileSizePx, m_tileSizePx);
+    if (!numTilePxOpt) {
         return false;
     }
+    const keel::usize numTilePx = *numTilePxOpt;
     if (CompositeTile* existing = m_compositeTiles.get(key); existing && !existing->pixels.empty()) {
         existing->lastUsedFrame = frameTick;
         return true;
@@ -1629,10 +1630,11 @@ bool PerLayerTileCacheManager::BlendBasemapTileOrAncestor(
     const TileCoordKey& key,
     keel::u8 opacityByte
 ) const {
-    keel::usize numTilePx = 0;
-    if (!keel::checked_mul<keel::usize>(m_tileSizePx, m_tileSizePx, numTilePx)) {
+    const auto numTilePxOpt = keel::checked_mul<keel::usize>(m_tileSizePx, m_tileSizePx);
+    if (!numTilePxOpt) {
         return false;
     }
+    const keel::usize numTilePx = *numTilePxOpt;
     if (const CachedBasemapTile* exactPtr = m_basemapTiles.get(key);
         exactPtr && exactPtr->image && exactPtr->image->rgbaPixels.size() == numTilePx) {
         BlendStraightRgbaBasemapOntoComposite(
