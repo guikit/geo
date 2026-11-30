@@ -252,8 +252,8 @@ private:
     }
 
     [[nodiscard]] keel::Array<keel::u8> LoadOrFetchOsmPng(keel::i32 z, keel::i32 x, keel::i32 y) const {
-        const auto dirPath = keel::format("%s/%d/%d", m_cacheDir, z, x);
-        const auto diskPath = keel::format("%s/%d.png", dirPath.as_ref(), y);
+        const auto dirPath = keel::format_small<256>("%s/%d/%d", m_cacheDir, z, x);
+        const auto diskPath = keel::format_small<256>("%s/%d.png", dirPath.as_ref(), y);
         const keel::StringRef diskPathRef = diskPath.as_ref();
 
         if (keel::fs_exists(diskPathRef)) {
@@ -275,10 +275,10 @@ private:
 
         char urlBuf[128];
         const auto urlRef = keel::format_buf(urlBuf, "https://tile.openstreetmap.org/%d/%d/%d.png", z, x, y);
-        keel::http::HttpRequest req{};
-        req.url = keel::String::from(urlRef);
+        keel::http::HttpRequestView req{};
+        req.url = urlRef;
         req.method = keel::http::HttpMethod::Get;
-        req.user_agent = keel::String::from("Hackionics-MarineGIS/1.0 (+https://openstreetmap.org)");
+        req.user_agent = "Hackionics-MarineGIS/1.0 (+https://openstreetmap.org)";
         req.connect_timeout_ms = 2000;
         req.read_timeout_ms = 2500;
         req.max_response_bytes = 4u * 1024u * 1024u;
@@ -291,7 +291,7 @@ private:
 
                 // Atomic write via temporary file + rename so concurrent readers never observe partial PNGs
                 const keel::u64 tmpId = m_accessCounter.fetch_add(1u, keel::MemoryOrder::Relaxed);
-                const auto tmpPath = keel::format("%s/%d.tmp.%llu.png", dirPath.as_ref(), y, tmpId);
+                const auto tmpPath = keel::format_small<256>("%s/%d.tmp.%llu.png", dirPath.as_ref(), y, tmpId);
                 const keel::StringRef tmpPathRef = tmpPath.as_ref();
                 if (keel::fs_write_file(tmpPathRef, resp.body).is_ok()) {
                     if (keel::fs_rename(tmpPathRef, diskPathRef).is_err()) {
