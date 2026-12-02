@@ -1,6 +1,7 @@
 #include "guikit/guikit.hpp"
 #include "guikit/geo.hpp"
 #include "keel/http.h"
+#include "keel/json.h"
 #if defined(GUIKIT_HAS_BACKEND_THORVG) && GUIKIT_HAS_BACKEND_THORVG
 #include "guikit/sdl.hpp"
 #endif
@@ -922,6 +923,120 @@ void TestGisFeatureSelectionAndEmptyClickDeselect() {
     keel::println("  [PASS] TestGisFeatureSelectionAndEmptyClickDeselect completed");
 }
 
+void TestGeoJsonKeelJsonRoundTripAndSaveToFile() {
+    using namespace guikit;
+    using namespace guikit::geo;
+
+    const keel::StringRef sampleGeoJson = R"({
+        // JSONC comment & trailing commas supported via keel::json
+        "type": "FeatureCollection",
+        "name": "PrecisionHarbor",
+        "features": [
+            {
+                "type": "Feature",
+                "id": "BUOY-01",
+                "properties": {
+                    "OBJL": "BOYLAT",
+                    "name": "Port Lateral \u0411\u0443\u0439",
+                    "active": true,
+                    "sector": 14,
+                    "valnmr": 8.75,
+                    "meta": { "agency": "IHO", "tags": ["iala-a", "lit"] },
+                },
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [131.87354321987, 43.10567891234, 14.5],
+                },
+            },
+            {
+                "type": "Feature",
+                "id": 202,
+                "properties": { "OBJL": "DEPARE", "DRVAL1": 10.0, "DRVAL2": 20.0 },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [[131.80, 43.05], [131.95, 43.05], [131.95, 43.15], [131.80, 43.15], [131.80, 43.05]],
+                        [[131.85, 43.08], [131.88, 43.08], [131.88, 43.11], [131.85, 43.11], [131.85, 43.08]]
+                    ]
+                }
+            }
+        ]
+    })";
+
+    const GeoJsonResult parsed = GeoJsonIO::ParseFromString(sampleGeoJson);
+    CHECK(parsed.ok);
+    CHECK(parsed.layer.name.as_ref() == "PrecisionHarbor");
+    CHECK(parsed.layer.features.size() == 2u);
+
+    if (parsed.layer.features.size() == 2u) {
+        const GeoFeature& f0 = parsed.layer.features[0u];
+        CHECK(f0.displayId.as_ref() == "BUOY-01");
+        CHECK(f0.points.size() == 1u);
+        // Full f64 coordinate precision preserved (no %.6f truncation)
+        CHECK(keel::abs(f0.points[0u].lon - 131.87354321987) < 1e-11);
+        CHECK(keel::abs(f0.points[0u].lat - 43.10567891234) < 1e-11);
+        CHECK(f0.HasDepth() && keel::abs(f0.depthMeters - 14.5f) < 1e-4f);
+
+        // Nested object property serialized as valid RFC 8259 JSON
+        bool foundValidMetaJson = false;
+        for (const auto& prop : f0.properties) {
+            if (prop.key.as_ref() == "meta" && prop.value.is_string()) {
+                auto metaDoc = keel::json::parse(prop.value.as_string());
+                foundValidMetaJson = metaDoc.is_ok() &&
+                                     metaDoc->root()["agency"].str_or() == "IHO" &&
+                                     metaDoc->root()["tags"][1u].str_or() == "lit";
+            }
+        }
+        CHECK(foundValidMetaJson);
+
+        const GeoFeature& f1 = parsed.layer.features[1u];
+        CHECK(f1.displayId.as_ref() == "202");
+        CHECK(f1.polygons.size() == 1u);
+        if (!f1.polygons.empty()) {
+            CHECK(f1.polygons[0u].interiorRings.size() == 1u);
+        }
+    }
+
+    // SerializeLayer + ParseFromString lossless round-trip
+    const keel::String serialized = GeoJsonIO::SerializeLayer(parsed.layer, true);
+    CHECK(keel::json::parse(serialized.as_ref()).is_ok());
+    const GeoJsonResult reparsed = GeoJsonIO::ParseFromString(serialized.as_ref());
+    CHECK(reparsed.ok);
+    CHECK(reparsed.layer.features.size() == 2u);
+    if (reparsed.layer.features.size() == 2u && !reparsed.layer.features[0u].points.empty()) {
+        CHECK(keel::abs(reparsed.layer.features[0u].points[0u].lon - 131.87354321987) < 1e-11);
+        CHECK(keel::abs(reparsed.layer.features[0u].points[0u].lat - 43.10567891234) < 1e-11);
+        CHECK(keel::abs(reparsed.layer.features[0u].depthMeters - 14.5f) < 1e-4f);
+    }
+
+    // SaveToFile atomic write + LoadFromFile round-trip + failure check on invalid path
+    auto tmpDir = keel::fs_create_temp_dir("guikit_geojson_test_");
+    CHECK(tmpDir.is_ok());
+    if (tmpDir.is_ok()) {
+        const keel::PathBuf outPath = keel::path_join_buf(tmpDir->as_ref(), "harbor.geojson");
+        keel::String saveErr;
+        CHECK(GeoJsonIO::SaveToFile(parsed.layer, outPath.as_ref(), &saveErr));
+        CHECK(saveErr.empty());
+
+        const GeoJsonResult fromDisk = GeoJsonIO::LoadFromFile(outPath.as_ref());
+        CHECK(fromDisk.ok && fromDisk.layer.features.size() == 2u);
+
+        const keel::PathBuf badPath = keel::path_join_buf(tmpDir->as_ref(), "missing_subdir", "fail.geojson");
+        keel::String failMsg;
+        CHECK(!GeoJsonIO::SaveToFile(parsed.layer, badPath.as_ref(), &failMsg));
+        CHECK(!failMsg.empty());
+
+        (void)keel::fs_remove_all(tmpDir->as_ref());
+    }
+
+    // Malformed GeoJSON reports line/column diagnostic from keel::json
+    const GeoJsonResult badJson = GeoJsonIO::ParseFromString("{\n  \"type\": \"Feature\",\n  \"geometry\": ???\n}");
+    CHECK(!badJson.ok);
+    CHECK(badJson.Error().contains("line 3"));
+
+    keel::println("  [PASS] TestGeoJsonKeelJsonRoundTripAndSaveToFile completed");
+}
+
 int main() {
     keel::println("[RUN] Testing GuiKit Geo module...");
 #if !defined(GUIKIT_HAS_BACKEND_THORVG) || !GUIKIT_HAS_BACKEND_THORVG
@@ -938,6 +1053,7 @@ int main() {
     TestGisTileCacheAndTileSourceLambda();
     TestGisAsyncTileStreamingStress();
     TestGisFeatureSelectionAndEmptyClickDeselect();
+    TestGeoJsonKeelJsonRoundTripAndSaveToFile();
     if (g_failures == 0) {
         keel::println("[PASS] All GuiKit Geo tests passed successfully!");
         return 0;

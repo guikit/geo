@@ -85,7 +85,7 @@ target_include_directories(guikit_geo PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(guikit_geo PUBLIC guikit::core keel::http)
+target_link_libraries(guikit_geo PUBLIC guikit::core keel::http keel::json)
 if (NOT EMSCRIPTEN)
     target_link_libraries(guikit_geo PUBLIC Threads::Threads)
 endif()
