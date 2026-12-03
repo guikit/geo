@@ -3,7 +3,6 @@
 #include "keel/format.h"
 #include "keel/math.h"
 #include "keel/time.h"
-#include <cstring>
 
 namespace guikit::geo {
 
