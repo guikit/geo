@@ -295,21 +295,13 @@ bool GeoFeature::TryEnsureGeometryLoadedNonBlocking(keel::u64 accessTick) const 
         return true;
     }
     if (sharedGeometry) {
-        try {
-            ApplyDecodedGeometryPayload(*sharedGeometry);
-            return true;
-        } catch (...) {
-            return false;
-        }
+        ApplyDecodedGeometryPayload(*sharedGeometry);
+        return true;
     }
     if (auto cached = pager->TryGetCachedGeometryPayload(sqliteRowId, accessTick)) {
-        try {
-            sharedGeometry = keel::move(cached);
-            ApplyDecodedGeometryPayload(*sharedGeometry);
-            return true;
-        } catch (...) {
-            return false;
-        }
+        sharedGeometry = keel::move(cached);
+        ApplyDecodedGeometryPayload(*sharedGeometry);
+        return true;
     }
     return false;
 }
