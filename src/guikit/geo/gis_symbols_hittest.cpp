@@ -54,8 +54,7 @@ namespace detail {
     for (keel::usize i = 0; i < s.size();) {
         const keel::u8 c = keel::as<keel::u8>(s[i]);
         keel::usize seqLen = 1;
-        if ((c & 0x80u) == 0u) seqLen = 1;
-        else if ((c & 0xE0u) == 0xC0u) seqLen = 2;
+        if ((c & 0xE0u) == 0xC0u) seqLen = 2;
         else if ((c & 0xF0u) == 0xE0u) seqLen = 3;
         else if ((c & 0xF8u) == 0xF0u) seqLen = 4;
         if (i + seqLen > s.size()) break;
@@ -97,8 +96,7 @@ namespace detail {
     for (keel::usize i = 0; i < raw.size();) {
         const keel::u8 c = keel::as<keel::u8>(raw[i]);
         keel::usize seqLen = 1;
-        if ((c & 0x80u) == 0u) seqLen = 1;
-        else if ((c & 0xE0u) == 0xC0u) seqLen = 2;
+        if ((c & 0xE0u) == 0xC0u) seqLen = 2;
         else if ((c & 0xF0u) == 0xE0u) seqLen = 3;
         else if ((c & 0xF8u) == 0xF0u) seqLen = 4;
         if (i + seqLen > raw.size()) break;
@@ -979,14 +977,10 @@ keel::usize GisRenderEngine::EnforceFeatureRamBudget(
                 if (totalResidentBytes <= targetBytes) {
                     break;
                 }
-                const keel::usize beforeBytes = cand.feat->residentHeapBytes;
-                cand.feat->UnloadGeometryPayload();
-                cand.feat->UnloadPropertiesPayload();
-                const keel::usize afterBytes = cand.feat->residentHeapBytes;
-                if (beforeBytes > afterBytes) {
-                    const keel::usize freed = beforeBytes - afterBytes;
+                const keel::usize freed = cand.feat->UnloadGeometryPayload() + cand.feat->UnloadPropertiesPayload();
+                if (freed > 0) {
                     totalResidentBytes = (totalResidentBytes > freed) ? (totalResidentBytes - freed) : 0;
-                    if (!cand.isWindowStreamed && afterBytes == 0 && totalResidentFeatures > 0) {
+                    if (!cand.isWindowStreamed && cand.feat->residentHeapBytes == 0 && totalResidentFeatures > 0) {
                         --totalResidentFeatures;
                     }
                     ++evictedCount;
