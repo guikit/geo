@@ -844,13 +844,10 @@ void PerLayerTileCacheManager::GarbageCollectLayers(keel::ArrayRef<geo::GeoLayer
     const geo::GeoLayer& layer,
     guikit::MapCrs crs
 ) {
-    keel::u64 topoHash = keel::kFnv1aOffsetBasis;
-    HashCombineVal(topoHash, crs);
-    HashCombineVal(topoHash, layer.uid);
     const keel::usize fCount = layer.isWindowStreamed
         ? keel::max(layer.estimatedTotalFeatures, keel::as<keel::usize>(1u))
         : layer.features.size();
-    HashCombineVal(topoHash, fCount);
+    const keel::u64 topoHash = keel::hash_args(crs, layer.uid, fCount);
 
     LayerTileStore& store = m_layerStores.get_or_insert(layer.uid);
     if (store.activeTopologyHash != topoHash) {

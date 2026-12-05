@@ -19,18 +19,15 @@ struct SlippyTileKey {
     [[nodiscard]] constexpr bool operator==(const SlippyTileKey& o) const noexcept {
         return z == o.z && x == o.x && y == o.y && tileSizePx == o.tileSizePx;
     }
-};
 
-/// Hash functor for `SlippyTileKey`.
-struct SlippyTileKeyHash {
-    [[nodiscard]] keel::usize operator()(const SlippyTileKey& k) const noexcept {
-        keel::u64 h = keel::as<keel::u64>(keel::as<keel::u32>(k.z)) * 0x9E3779B97F4A7C15ULL;
-        h ^= keel::as<keel::u64>(keel::as<keel::u32>(k.x)) * 0xBF58476D1CE4E5B9ULL + (h << 6) + (h >> 2);
-        h ^= keel::as<keel::u64>(keel::as<keel::u32>(k.y)) * 0x94D049BB133111EBULL + (h << 6) + (h >> 2);
-        h ^= keel::as<keel::u64>(k.tileSizePx) * 0xFF51AFD7ED558CCDULL + (h << 6) + (h >> 2);
-        return keel::as<keel::usize>(h);
+    template <typename H>
+    friend constexpr void keel_hash(H& h, const SlippyTileKey& k) noexcept {
+        h.add(k.z, k.x, k.y, k.tileSizePx);
     }
 };
+
+/// Hash functor alias for `SlippyTileKey` (delegates to `keel::Hash<SlippyTileKey>` via `keel_hash`).
+using SlippyTileKeyHash = keel::Hash<SlippyTileKey>;
 
 /// Decoded 32-bit RGBA8888 raster tile buffer scaled to `key.tileSizePx` (128, 256, or 512).
 struct RasterTileImage {

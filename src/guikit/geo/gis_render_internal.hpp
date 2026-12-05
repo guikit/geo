@@ -39,14 +39,6 @@ constexpr keel::f32 kTileGuardBandPx = 8.0f;
            keel::as<keel::u32>(c.r);
 }
 
-inline void HashCombineBytes(keel::u64& h, const void* data, keel::usize len) noexcept {
-    h = keel::fnv1a64_bytes(data, len, h);
-}
-
-template <typename T>
-inline void HashCombineVal(keel::u64& h, const T& val) noexcept {
-    HashCombineBytes(h, &val, sizeof(T));
-}
 
 [[maybe_unused]] inline void AppendRenderDebugLog(keel::StringRef line) noexcept {
     if constexpr (!kEnableFileDebugLog) {
@@ -213,14 +205,10 @@ struct TileCoordKey {
     [[nodiscard]] bool operator==(const TileCoordKey& o) const noexcept {
         return z == o.z && x == o.x && y == o.y;
     }
-};
 
-struct TileCoordKeyHasher {
-    [[nodiscard]] keel::usize operator()(const TileCoordKey& k) const noexcept {
-        keel::u64 h = keel::as<keel::u64>(k.z) * 0x9E3779B97F4A7C15ULL;
-        h ^= keel::as<keel::u64>(k.x) * 0xBF58476D1CE4E5B9ULL;
-        h ^= keel::as<keel::u64>(k.y) * 0x94D049BB133111EBULL;
-        return keel::as<keel::usize>(h);
+    template <typename H>
+    friend constexpr void keel_hash(H& h, const TileCoordKey& k) noexcept {
+        h.add(k.z, k.x, k.y);
     }
 };
 
@@ -252,16 +240,10 @@ struct AsyncLayerTileJobKey {
     [[nodiscard]] bool operator==(const AsyncLayerTileJobKey& o) const noexcept {
         return layerUid == o.layerUid && z == o.z && x == o.x && y == o.y && tileSizePx == o.tileSizePx;
     }
-};
 
-struct AsyncLayerTileJobKeyHasher {
-    [[nodiscard]] keel::usize operator()(const AsyncLayerTileJobKey& k) const noexcept {
-        keel::u64 h = k.layerUid * 0x9E3779B97F4A7C15ULL;
-        HashCombineVal(h, k.z);
-        HashCombineVal(h, k.x);
-        HashCombineVal(h, k.y);
-        HashCombineVal(h, k.tileSizePx);
-        return keel::as<keel::usize>(h);
+    template <typename H>
+    friend constexpr void keel_hash(H& h, const AsyncLayerTileJobKey& k) noexcept {
+        h.add(k.layerUid, k.z, k.x, k.y, k.tileSizePx);
     }
 };
 
@@ -439,7 +421,7 @@ private:
     mutable keel::Mutex m_tileMutex;
     keel::CondVar m_tileCv;
     keel::Array<AsyncLayerTileJob> m_pendingTileJobs;
-    keel::HashMap<AsyncLayerTileJobKey, InFlightTileStamp, AsyncLayerTileJobKeyHasher> m_inFlightTileKeys;
+    keel::HashMap<AsyncLayerTileJobKey, InFlightTileStamp> m_inFlightTileKeys;
     keel::Array<AsyncLayerTileResult> m_completedTileResults;
     keel::usize m_inFlightTileCount{0};
     keel::Array<keel::Thread> m_tileWorkers;
@@ -468,7 +450,7 @@ public:
     struct LayerTileStore {
         keel::u64 activeTopologyHash{0};
         keel::u64 lastWindowUpdateFrame{1};
-        keel::HashMap<TileCoordKey, CachedVectorTile, TileCoordKeyHasher> tiles{nullptr};
+        keel::HashMap<TileCoordKey, CachedVectorTile> tiles{nullptr};
     };
 
     struct CompositeLayerRef {
@@ -595,8 +577,8 @@ private:
     keel::usize m_maxCompositeTiles{48};
     keel::usize m_pixelLayerTileCount{0};
     keel::HashMap<keel::u64, LayerTileStore> m_layerStores;
-    keel::HashMap<TileCoordKey, CompositeTile, TileCoordKeyHasher> m_compositeTiles;
-    keel::HashMap<TileCoordKey, CachedBasemapTile, TileCoordKeyHasher> m_basemapTiles;
+    keel::HashMap<TileCoordKey, CompositeTile> m_compositeTiles;
+    keel::HashMap<TileCoordKey, CachedBasemapTile> m_basemapTiles;
     mutable keel::Array<keel::u32> m_upscaledBasemapScratch;
     keel::Array<keel::u32> m_queryIndices;
     keel::Array<guikit::Vec2> m_clippedRing;

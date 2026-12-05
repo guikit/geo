@@ -166,31 +166,32 @@ void WorldDeclutterCache::Sync(
     guikit::MapCrs crs,
     const guikit::Rect& paddedVisNormBox
 ) {
-    keel::u64 key = keel::kFnv1aOffsetBasis;
-    HashCombineVal(key, tileZoom);
-    HashCombineVal(key, crs);
-    HashCombineVal(key, cfg.preferRussianLabels);
-    for (char ch : cfg.preferredLanguage) {
-        HashCombineVal(key, keel::as<keel::u8>(ch));
-    }
-    HashCombineVal(key, cfg.showSoundings);
-    HashCombineVal(key, cfg.showFeatureCallouts);
-    HashCombineVal(key, cfg.scaleFiltering);
-    HashCombineVal(key, cfg.showCautionAndRestrictedZones);
-    HashCombineVal(key, cfg.showAreaFeatureLabels);
-    HashCombineVal(key, cfg.hideMultiLineNotesOnMap);
-    HashCombineVal(key, cfg.maxMapLabelChars);
-    HashCombineVal(key, cfg.truncateLongLabels);
+    keel::u64 key = keel::hash_args(
+        tileZoom,
+        crs,
+        cfg.preferRussianLabels,
+        cfg.preferredLanguage,
+        cfg.showSoundings,
+        cfg.showFeatureCallouts,
+        cfg.scaleFiltering,
+        cfg.showCautionAndRestrictedZones,
+        cfg.showAreaFeatureLabels,
+        cfg.hideMultiLineNotesOnMap,
+        cfg.maxMapLabelChars,
+        cfg.truncateLongLabels
+    );
 
     for (const geo::GeoLayer& lyr : layers) {
-        HashCombineVal(key, lyr.uid);
-        HashCombineVal(key, lyr.visible);
-        HashCombineVal(key, lyr.style.showLabels);
-        HashCombineVal(key, lyr.style.pointRadiusPx);
-        HashCombineVal(key, lyr.style.renderAsSeamark);
-        const keel::usize fCount = lyr.features.size();
-        HashCombineVal(key, fCount);
-        HashCombineVal(key, lyr.windowGeneration);
+        keel::hash_append(
+            key,
+            lyr.uid,
+            lyr.visible,
+            lyr.style.showLabels,
+            lyr.style.pointRadiusPx,
+            lyr.style.renderAsSeamark,
+            lyr.features.size(),
+            lyr.windowGeneration
+        );
     }
 
     const bool insideSafeBox = (m_safeNormBox.w > 0.0f) &&
@@ -486,10 +487,7 @@ void WorldDeclutterCache::ClearOccupiedCells() noexcept {
 }
 
 [[nodiscard]] keel::usize WorldDeclutterCache::HashCellKey(keel::u64 k) noexcept {
-    k ^= k >> 33;
-    k *= 0xff51afd7ed558ccdULL;
-    k ^= k >> 33;
-    return keel::as<keel::usize>(k) & kCellTableMask;
+    return keel::as<keel::usize>(keel::hash_u64(k)) & kCellTableMask;
 }
 
 [[nodiscard]] bool WorldDeclutterCache::ContainsCell(keel::u64 key) const noexcept {

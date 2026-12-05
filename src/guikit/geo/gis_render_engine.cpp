@@ -423,23 +423,20 @@ GisRenderStats GisRenderEngine::RenderLayers(
             });
 
         const keel::u32 bgPx = PackColorABGR8888(chartBaseBg);
-        keel::u64 compositeSignature = keel::kFnv1aOffsetBasis;
-        HashCombineVal(compositeSignature, viewState.crs);
-        HashCombineVal(compositeSignature, tileSizePx);
-        HashCombineVal(compositeSignature, bgPx);
-        HashCombineVal(compositeSignature, useBasemapOverlay);
+        keel::u64 compositeSignature = keel::hash_args(viewState.crs, tileSizePx, bgPx, useBasemapOverlay);
         if (useBasemapOverlay) {
-            HashCombineBytes(compositeSignature, basemapSourceId.data(), basemapSourceId.size());
-            HashCombineVal(compositeSignature, basemapOpacityByte);
-            HashCombineVal(compositeSignature, cache.GetBasemapGeneration());
+            keel::hash_append(
+                compositeSignature,
+                basemapSourceId,
+                basemapOpacityByte,
+                cache.GetBasemapGeneration()
+            );
         }
 
         keel::Array<PerLayerTileCacheManager::CompositeLayerRef> compositeRefs;
         compositeRefs.reserve(tileLayers.size());
         for (const OrderedLayerEntry& entry : tileLayers) {
-            HashCombineVal(compositeSignature, entry.layer->uid);
-            HashCombineVal(compositeSignature, entry.styleHash);
-            HashCombineVal(compositeSignature, entry.opacityByte);
+            keel::hash_append(compositeSignature, entry.layer->uid, entry.styleHash, entry.opacityByte);
             compositeRefs.push_back({
                 .store = entry.store,
                 .opacityByte = entry.opacityByte

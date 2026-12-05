@@ -1271,38 +1271,37 @@ void DrawLoadingTilePlaceholder(
     const GisRenderConfig& cfg,
     guikit::MapCrs crs
 ) noexcept {
-    keel::u64 h = keel::kFnv1aOffsetBasis;
     const keel::u32 resolvedTileSz = ResolveTileSizePx(cfg.tileSizePx);
     const bool hasBasemapOverlay = (cfg.showOsmBasemap || cfg.customBasemapProvider != nullptr);
     const bool suppressLandFill = hasBasemapOverlay && cfg.hideLandOverBasemap;
-    HashCombineVal(h, crs);
-    HashCombineVal(h, resolvedTileSz);
-    HashCombineVal(h, cfg.chartPalette);
-    HashCombineVal(h, cfg.lodSimplification);
-    HashCombineVal(h, cfg.lodPixelTolerance);
-    HashCombineVal(h, cfg.scaleFiltering);
-    HashCombineVal(h, cfg.showDepthContours);
-    HashCombineVal(h, cfg.showCoverageBounds);
-    HashCombineVal(h, cfg.showCautionAndRestrictedZones);
-    HashCombineVal(h, cfg.safetyContourM);
-    HashCombineVal(h, cfg.shallowContourM);
-    HashCombineVal(h, cfg.deepContourM);
-    HashCombineVal(h, suppressLandFill);
-
-    HashCombineVal(h, lyr.uid);
     const keel::usize fCount = lyr.isWindowStreamed
         ? keel::max(lyr.estimatedTotalFeatures, keel::as<keel::usize>(1u))
         : lyr.features.size();
-    HashCombineVal(h, fCount);
-    HashCombineVal(h, lyr.style.useCustomColor);
-    HashCombineVal(h, lyr.style.primaryColor.r);
-    HashCombineVal(h, lyr.style.primaryColor.g);
-    HashCombineVal(h, lyr.style.primaryColor.b);
-    HashCombineVal(h, lyr.style.strokeOpacity);
-    HashCombineVal(h, lyr.style.strokeWidthPx);
-    HashCombineVal(h, lyr.style.renderFill);
-    HashCombineVal(h, lyr.style.renderStroke);
-    return h;
+    return keel::hash_args(
+        crs,
+        resolvedTileSz,
+        cfg.chartPalette,
+        cfg.lodSimplification,
+        cfg.lodPixelTolerance,
+        cfg.scaleFiltering,
+        cfg.showDepthContours,
+        cfg.showCoverageBounds,
+        cfg.showCautionAndRestrictedZones,
+        cfg.safetyContourM,
+        cfg.shallowContourM,
+        cfg.deepContourM,
+        suppressLandFill,
+        lyr.uid,
+        fCount,
+        lyr.style.useCustomColor,
+        lyr.style.primaryColor.r,
+        lyr.style.primaryColor.g,
+        lyr.style.primaryColor.b,
+        lyr.style.strokeOpacity,
+        lyr.style.strokeWidthPx,
+        lyr.style.renderFill,
+        lyr.style.renderStroke
+    );
 }
 
 [[nodiscard]] guikit::Color ResolveIalaBuoyColor(keel::StringRef lightOrColor, guikit::Color fallback) noexcept {
