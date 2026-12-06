@@ -1,7 +1,7 @@
 #pragma once
 
 #include "guikit/core/geometry.hpp"
-#include "guikit/core/keymap.hpp"
+#include "guikit/input/keymap.hpp"
 #include "guikit/geo/chart_data_source.hpp"
 #include "guikit/geo/map_grid.hpp"
 #include "guikit/graphics/color.hpp"
