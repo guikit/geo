@@ -540,13 +540,22 @@ MapViewScope MapView::Open(
 
     const keel::f32 worldSize = keel::max(256.0f, opts.worldSize);
 
+    const bool canResetShortcut =
+        opts.zoomable && !opts.disabled &&
+        (ctx.IsFocused(id) ||
+         (sceneState.lastViewport.w > 0.0f && ctx.IsRectHovered(id, sceneState.lastViewport)));
+    const bool shortcutReset = canResetShortcut && ctx.ConsumeAction(KeyAction::ZoomReset);
+
     // Pre-schedule camera centering before Scene::Open runs UpdateSceneCameraTransform
-    if (!mapState.cameraInitialized || !sceneState.initialized || opts.requestResetView) {
+    if (!mapState.cameraInitialized || !sceneState.initialized || opts.requestResetView || shortcutReset) {
         mapState.cameraInitialized = true;
         mapState.lastCrs = opts.crs;
         mapState.lastCenterGeo = opts.initialCenter;
         sceneState.pendingCenterWorld = MapGrid::GeoToWorld(opts.initialCenter, worldSize, opts.crs);
         sceneState.pendingCenterZoom = MapGrid::TileZoomToSceneZoom(opts.initialTileZoom, opts.baseZoom);
+        if (shortcutReset) {
+            ctx.RequestRepaint(2);
+        }
     } else if (opts.requestCenterGeo.has_value() || opts.requestTileZoom.has_value()) {
         const GeoCoord targetGeo = opts.requestCenterGeo.value_or(mapState.lastCenterGeo);
         sceneState.pendingCenterWorld = MapGrid::GeoToWorld(targetGeo, worldSize, opts.crs);
