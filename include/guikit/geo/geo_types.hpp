@@ -1,8 +1,10 @@
 #pragma once
 
-#include "guikit/core/types.hpp"
+#include "guikit/core/geometry.hpp"
+#include "guikit/core/keymap.hpp"
 #include "guikit/geo/chart_data_source.hpp"
 #include "guikit/geo/map_grid.hpp"
+#include "guikit/graphics/color.hpp"
 #include "keel/array.h"
 #include "keel/core.h"
 #include "keel/math.h"

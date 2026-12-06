@@ -1,6 +1,5 @@
 #pragma once
 
-#include "guikit/core/types.hpp"
 #include "guikit/geo/map_grid.hpp"
 #include "keel/array.h"
 #include "keel/ref.h"
