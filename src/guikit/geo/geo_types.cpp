@@ -259,7 +259,7 @@ void GeoFeature::ApplyDecodedGeometryPayload(const DecodedGeometryPayload& paylo
     if (payload.cachedPolygonCount > 0) mutableSelf.cachedPolygonCount = payload.cachedPolygonCount;
     if (payload.cachedHoleCount > 0) mutableSelf.cachedHoleCount = payload.cachedHoleCount;
     geometryLoaded = true;
-    (void)RefreshResidentHeapBytes();
+    keel::discard(RefreshResidentHeapBytes());
 }
 
 keel::Arc<const DecodedGeometryPayload> GeoFeature::BuildDecodedGeometryPayload() const {
@@ -321,7 +321,7 @@ bool GeoFeature::EnsureGeometryLoaded(keel::u64 accessTick) const {
     if (loaded) {
         sharedGeometry = BuildDecodedGeometryPayload();
     }
-    (void)RefreshResidentHeapBytes();
+    keel::discard(RefreshResidentHeapBytes());
     return loaded;
 }
 
@@ -339,7 +339,7 @@ bool GeoFeature::EnsurePropertiesLoaded(keel::u64 accessTick) const {
     auto& mutableSelf = const_cast<GeoFeature&>(*this);
     const bool loaded = pager->LoadFeatureProperties(sqliteRowId, mutableSelf);
     propertiesLoaded = loaded;
-    (void)RefreshResidentHeapBytes();
+    keel::discard(RefreshResidentHeapBytes());
     return loaded;
 }
 
@@ -529,7 +529,7 @@ void GeoFeature::RecomputeBoundsAndCentroid() {
         centroid = SrsTransform::BoundsCenter(bounds);
     }
     normCentroid = guikit::MapGrid::GeoToNormalized(centroid, guikit::MapCrs::EPSG3857_WebMercator);
-    (void)RefreshResidentHeapBytes();
+    keel::discard(RefreshResidentHeapBytes());
 }
 
 void GeoFeature::ResolveDisplayName(keel::usize fallbackIndex, keel::StringRef layerHint) {
@@ -691,7 +691,7 @@ void GeoFeature::SetProperty(keel::String&& key, AttributeValue val) {
 
 keel::String GeoFeature::GetPropertyString(keel::StringRef key) const {
     if (!propertiesLoaded && pager && sqliteRowId > 0) {
-        (void)EnsurePropertiesLoaded();
+        keel::discard(EnsurePropertiesLoaded());
     }
     for (const auto& [k, v] : properties) {
         if (EqualsIgnoreCaseAscii(k.as_ref(), key) && !v.is_null()) {
@@ -703,7 +703,7 @@ keel::String GeoFeature::GetPropertyString(keel::StringRef key) const {
 
 keel::f32 GeoFeature::GetPropertyFloat(keel::StringRef key) const noexcept {
     if (!propertiesLoaded && pager && sqliteRowId > 0) {
-        (void)EnsurePropertiesLoaded();
+        keel::discard(EnsurePropertiesLoaded());
     }
     for (const auto& [k, v] : properties) {
         if (EqualsIgnoreCaseAscii(k.as_ref(), key) && !v.is_null()) {

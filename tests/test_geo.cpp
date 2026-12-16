@@ -128,11 +128,11 @@ void TestMapViewWidgetWorkflow() {
             .height = SizeMode::Stretch
         })) {
             map.DrawGeoLine({53.8900, 9.1433}, {54.1825, 7.8853}, Color(232, 121, 249, 220), 1.8f);
-            (void)map.DrawSeamark({54.1825, 7.8853}, {
+            keel::discard(map.DrawSeamark({54.1825, 7.8853}, {
                 .id = "WP-HELGOLAND",
                 .title = "Helgoland Light",
                 .category = "IALA Lighthouse"
-            });
+            }));
             lastView = map.GetViewState();
             itemCount = map.GetItems().size();
         }
@@ -765,7 +765,7 @@ void TestGisAsyncTileStreamingStress() {
             .height = SizeMode::Stretch
         })) {
             map.CenterOnGeo(stepCenter, stepZoom);
-            (void)GisRenderEngine::RenderLayers(map, layers, cfg, selectedUid, true);
+            keel::discard(GisRenderEngine::RenderLayers(map, layers, cfg, selectedUid, true));
         }
         ui.EndFrame(canvas);
     }
@@ -875,7 +875,7 @@ void TestGisFeatureSelectionAndEmptyClickDeselect() {
             .height = SizeMode::Stretch
         })) {
             buoyScreenPos = map.GeoToScreen({44.60, 33.50});
-            (void)GisRenderEngine::RenderLayers(map, layers, cfg, selectedUid, true);
+            keel::discard(GisRenderEngine::RenderLayers(map, layers, cfg, selectedUid, true));
         }
         ui.EndFrame(canvas);
     };
@@ -1026,7 +1026,7 @@ void TestGeoJsonKeelJsonRoundTripAndSaveToFile() {
         CHECK(!GeoJsonIO::SaveToFile(parsed.layer, badPath.as_ref(), &failMsg));
         CHECK(!failMsg.empty());
 
-        (void)keel::fs_remove_all(tmpDir->as_ref());
+        keel::discard(keel::fs_remove_all(tmpDir->as_ref()));
     }
 
     // Malformed GeoJSON reports line/column diagnostic from keel::json

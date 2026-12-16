@@ -287,7 +287,7 @@ private:
             keel::http::HttpResponse& resp = respRes.value();
             if (resp.is_success() && resp.body.size() >= 32 &&
                 resp.body[0] == 0x89 && resp.body[1] == 'P' && resp.body[2] == 'N' && resp.body[3] == 'G') {
-                (void)keel::fs_create_dirs(dirPath.as_ref());
+                keel::discard(keel::fs_create_dirs(dirPath.as_ref()));
 
                 // Atomic write via temporary file + rename so concurrent readers never observe partial PNGs
                 const keel::u64 tmpId = m_accessCounter.fetch_add(1u, keel::MemoryOrder::Relaxed);
@@ -295,10 +295,10 @@ private:
                 const keel::StringRef tmpPathRef = tmpPath.as_ref();
                 if (keel::fs_write_file(tmpPathRef, resp.body).is_ok()) {
                     if (keel::fs_rename(tmpPathRef, diskPathRef).is_err()) {
-                        (void)keel::fs_remove(tmpPathRef);
+                        keel::discard(keel::fs_remove(tmpPathRef));
                     }
                 } else {
-                    (void)keel::fs_remove(tmpPathRef);
+                    keel::discard(keel::fs_remove(tmpPathRef));
                 }
                 return keel::move(resp.body);
             }

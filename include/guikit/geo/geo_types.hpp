@@ -332,8 +332,7 @@ public:
         keel::i64 featureId,
         keel::u64 accessTick = 0
     ) const noexcept {
-        (void)featureId;
-        (void)accessTick;
+        keel::unused(featureId, accessTick);
         return {};
     }
 
@@ -348,10 +347,7 @@ public:
         keel::f32 tileZoom,
         bool scaleFiltering
     ) const noexcept {
-        (void)layer;
-        (void)geoViewBounds;
-        (void)tileZoom;
-        (void)scaleFiltering;
+        keel::unused(layer, geoViewBounds, tileZoom, scaleFiltering);
         return false;
     }
 
@@ -362,8 +358,7 @@ public:
         const SpatialWindowRequest& req,
         const keel::u64* activeGeneration = nullptr
     ) const {
-        (void)req;
-        (void)activeGeneration;
+        keel::unused(req, activeGeneration);
         return {};
     }
 
@@ -378,13 +373,7 @@ public:
         bool scaleFiltering,
         keel::u64 frameTick,
         keel::Array<guikit::Rect>* outDirtiedNormBoxes = nullptr) const {
-        (void)ioLayer;
-        (void)geoViewBounds;
-        (void)normViewBox;
-        (void)tileZoom;
-        (void)scaleFiltering;
-        (void)frameTick;
-        (void)outDirtiedNormBoxes;
+        keel::unused(ioLayer, geoViewBounds, normViewBox, tileZoom, scaleFiltering, frameTick, outDirtiedNormBoxes);
         return false;
     }
 
@@ -396,8 +385,7 @@ public:
 
     /// Evicts least-recently-used spatial chunks from the pager's internal cache to stay within `maxBytes`.
     virtual keel::usize EvictChunksToBudget(keel::usize maxBytes, keel::u64 protectedTick) const noexcept {
-        (void)maxBytes;
-        (void)protectedTick;
+        keel::unused(maxBytes, protectedTick);
         return 0;
     }
 

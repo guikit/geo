@@ -552,7 +552,7 @@ void DestroyCanvasThreadSafe(keel::UniquePtr<guikit::ICanvas>& canvas) noexcept 
 
     if (guikit::MapGrid::IsCylindricalCrs(crs)) {
         const auto [uCrs, vCrs] = guikit::MapGrid::GeoToNormalizedDouble({latDeg, 0.0}, crs);
-        (void)uCrs;
+        keel::unused(uCrs);
         return {
             (normPt3857.x - u0) * invSpanU,
             keel::as<keel::f32>((vCrs * tileN - keel::as<keel::f64>(cell.id.y)) * keel::as<keel::f64>(tileSizeF))

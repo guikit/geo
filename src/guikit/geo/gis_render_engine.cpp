@@ -359,7 +359,7 @@ GisRenderStats GisRenderEngine::RenderLayers(
             const keel::u8 layerOpacityByte = keel::saturate<keel::u8>(keel::round_i32(effectiveOpacity * 255.0f));
             if (layerOpacityByte == 0) continue;
 
-            (void)cache.SyncLayerStore(lyr, viewState.crs);
+            keel::discard(cache.SyncLayerStore(lyr, viewState.crs));
             tileLayers.push_back(OrderedLayerEntry{
                 .layerIdx = li,
                 .layer = &lyr,
@@ -519,10 +519,10 @@ GisRenderStats GisRenderEngine::RenderLayers(
             // Fast-path 2: All Tier-1 layer tiles are already cached (e.g. live fillOpacity change, basemap arrival, or layer toggle)
             if (!anyLayerNeedsRaster) {
                 if (!comp || comp->pixels.empty() || comp->compositeSignature != compositeSignature) {
-                    (void)cache.BuildCompositeTile(
+                    keel::discard(cache.BuildCompositeTile(
                         key, cellQueryBox, compositeSignature, bgPx, compositeRefs,
                         s_frameCounter, useBasemapOverlay, basemapOpacityByte
-                    );
+                    ));
                 }
                 ++stats.cachedTilesHit;
                 continue;
@@ -530,7 +530,7 @@ GisRenderStats GisRenderEngine::RenderLayers(
 
             // Seed fallback preview from parent [z-1]/[z-2] or child [z+1] composite tiles if this cell has no pixels yet
             if (!comp || comp->pixels.empty()) {
-                (void)cache.SeedFallbackFromHierarchy(key, bgPx, s_frameCounter);
+                keel::discard(cache.SeedFallbackFromHierarchy(key, bgPx, s_frameCounter));
                 comp = cache.FindCompositeTile(key, s_frameCounter);
             }
 
@@ -662,10 +662,10 @@ GisRenderStats GisRenderEngine::RenderLayers(
                     continue;
                 }
 
-                (void)cache.BuildCompositeTile(
+                keel::discard(cache.BuildCompositeTile(
                     key, cellQueryBox, compositeSignature, bgPx, compositeRefs,
                     s_frameCounter, useBasemapOverlay, basemapOpacityByte
-                );
+                ));
                 ++completedCells;
                 ++stats.cachedTilesRendered;
 

@@ -42,7 +42,7 @@ constexpr keel::f32 kTileGuardBandPx = 8.0f;
 
 [[maybe_unused]] inline void AppendRenderDebugLog(keel::StringRef line) noexcept {
     if constexpr (!kEnableFileDebugLog) {
-        (void)line;
+        keel::unused(line);
         return;
     }
 }

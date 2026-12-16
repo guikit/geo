@@ -130,7 +130,7 @@ void AsyncChartStreamer::ClearAndBumpEpoch() {
         m_inFlightBasemapKeys.clear();
         m_completedBasemapResults.clear();
     }
-    (void)newEpoch;
+    keel::unused(newEpoch);
 }
 
 void AsyncChartStreamer::TrimIdleMemory() noexcept {
@@ -1412,7 +1412,7 @@ const CachedVectorTile* PerLayerTileCacheManager::RasterizeOrDispatchLayerTile(
         (m_candidates.size() <= 48u) &&
         (totalCandidateVertices <= 3200u);
 
-    (void)canRunSyncFastPath;
+    keel::unused(canRunSyncFastPath);
     if (allowAsyncDispatch && !isLightweightInRamTile) {
         AsyncLayerTileJob job{};
         job.jobKey = asyncKey;

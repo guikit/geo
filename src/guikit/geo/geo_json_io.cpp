@@ -126,7 +126,7 @@ using keel::json::Writer;
     outPolys.reserve(before + polys.size());
     for (ValueView polyView : polys) {
         if (!polyView.is_array()) return false;
-        (void)ReadPolygonRings(polyView, srsId, outPolys);
+        keel::discard(ReadPolygonRings(polyView, srsId, outPolys));
     }
     return outPolys.size() > before;
 }
@@ -686,8 +686,8 @@ keel::String GeoJsonIO::SerializeLayer(const GeoLayer& layer, bool prettyPrint) 
     w.begin_array();
 
     for (const GeoFeature& feat : layer.features) {
-        (void)feat.EnsureGeometryLoaded();
-        (void)feat.EnsurePropertiesLoaded();
+        keel::discard(feat.EnsureGeometryLoaded());
+        keel::discard(feat.EnsurePropertiesLoaded());
 
         w.begin_object();
         w.field("type", "Feature");
