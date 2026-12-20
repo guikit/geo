@@ -22,7 +22,7 @@ void RegisterEmbeddedAssets() noexcept;
 [[nodiscard]] inline MapViewScope MapView(
     Context& ui,
     MapViewOptions opts = {},
-    keel::SourceLocation loc = keel::SourceLocation::current()
+    keel::CallSite loc = keel::CallSite::current()
 ) {
     return guikit::MapView::Open(ui, opts, loc);
 }

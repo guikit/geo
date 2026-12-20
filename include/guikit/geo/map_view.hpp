@@ -202,7 +202,7 @@ public:
     [[nodiscard]] static MapViewScope Open(
         Context& ctx,
         const MapViewOptions& opts = {},
-        keel::SourceLocation loc = keel::SourceLocation::current()
+        keel::CallSite loc = keel::CallSite::current()
     );
 };
 

@@ -531,7 +531,7 @@ void MapViewScope::RenderForegroundOverlays() {
 MapViewScope MapView::Open(
     Context& ctx,
     const MapViewOptions& opts,
-    keel::SourceLocation loc
+    keel::CallSite loc
 ) {
     const Id id = ctx.MakeChildId(loc);
     auto& mapState = ctx.GetOrCreatePersistentState<MapViewInternalState>(id);
