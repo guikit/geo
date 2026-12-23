@@ -14,7 +14,7 @@ if (GUIKIT_GEO_BUILD_TESTS)
     enable_testing()
 endif()
 
-if (NOT EMSCRIPTEN)
+if (NOT EMSCRIPTEN AND NOT KEEL_FREESTANDING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
     find_package(Threads REQUIRED)
 endif()
 
@@ -26,15 +26,17 @@ if (NOT TARGET guikit::core)
     endif()
 endif()
 
-if (NOT TARGET keel::http)
-    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/http/CMakeLists.txt")
-        if (GUIKIT_GEO_INSTALL)
-            add_subdirectory(third_party/http)
+if (NOT KEEL_FREESTANDING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    if (NOT TARGET keel::http)
+        if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/http/CMakeLists.txt")
+            if (GUIKIT_GEO_INSTALL)
+                add_subdirectory(third_party/http)
+            else()
+                add_subdirectory(third_party/http EXCLUDE_FROM_ALL)
+            endif()
         else()
-            add_subdirectory(third_party/http EXCLUDE_FROM_ALL)
+            find_package(keel_http REQUIRED)
         endif()
-    else()
-        find_package(keel_http REQUIRED)
     endif()
 endif()
 
@@ -85,15 +87,23 @@ target_include_directories(guikit_geo PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(guikit_geo PUBLIC guikit::core keel::http keel::json)
-if (NOT EMSCRIPTEN)
+target_link_libraries(guikit_geo PUBLIC guikit::core keel::json)
+if (TARGET keel::http AND NOT KEEL_FREESTANDING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    target_link_libraries(guikit_geo PUBLIC keel::http)
+endif()
+if (NOT EMSCRIPTEN AND NOT KEEL_FREESTANDING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
     target_link_libraries(guikit_geo PUBLIC Threads::Threads)
+endif()
+
+set(_GEO_STANDALONE_HEADERS ${GUIKIT_GEO_BUILD_TESTS})
+if (KEEL_FREESTANDING OR CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    set(_GEO_STANDALONE_HEADERS OFF)
 endif()
 
 if (COMMAND guikit_enforce_guidelines)
     guikit_enforce_guidelines(guikit_geo
         HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
-        STANDALONE_HEADERS ${GUIKIT_GEO_BUILD_TESTS}
+        STANDALONE_HEADERS ${_GEO_STANDALONE_HEADERS}
         TEST_NAME guikit_geo_header_purity_scan
     )
 endif()
@@ -133,7 +143,7 @@ if (GUIKIT_GEO_INSTALL)
     )
 endif()
 
-if (GUIKIT_GEO_BUILD_TESTS AND TARGET guikit::guikit)
+if (GUIKIT_GEO_BUILD_TESTS AND TARGET guikit::guikit AND NOT KEEL_FREESTANDING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
     add_executable(test_geo
         tests/test_geo.cpp
     )

@@ -7,7 +7,9 @@
 #include "keel/core.h"
 #include "keel/format.h"
 #include "keel/fs.h"
+#if !defined(KEEL_FREESTANDING)
 #include "keel/http.h"
+#endif
 #include "keel/lru_cache.h"
 #include "keel/math.h"
 #include "keel/memory.h"
@@ -141,7 +143,10 @@ class OsmRasterTileProvider final : public IRasterTileProvider {
 public:
     explicit OsmRasterTileProvider(keel::StringRef cacheDir)
         : m_cacheDir(keel::String::from(cacheDir.empty() ? keel::StringRef("cache/osm_tiles") : cacheDir))
-        , m_httpClient("Hackionics-MarineGIS/1.0 (+https://openstreetmap.org)") {}
+#if !defined(KEEL_FREESTANDING)
+        , m_httpClient("Hackionics-MarineGIS/1.0 (+https://openstreetmap.org)")
+#endif
+    {}
 
     [[nodiscard]] keel::StringRef GetSourceId() const noexcept override {
         return "osm_standard";
@@ -273,6 +278,7 @@ private:
             return keel::Array<keel::u8>{};
         }
 
+#if !defined(KEEL_FREESTANDING)
         char urlBuf[128];
         const auto urlRef = keel::format_buf(urlBuf, "https://tile.openstreetmap.org/%d/%d/%d.png", z, x, y);
         keel::http::HttpRequestView req{};
@@ -303,6 +309,9 @@ private:
                 return keel::move(resp.body);
             }
         }
+#else
+        keel::unused(z, x, y, dirPath, diskPath, diskPathRef);
+#endif
 
         m_lastNetworkFailureMs.store(nowMs, keel::MemoryOrder::Relaxed);
         return keel::Array<keel::u8>{};
@@ -347,7 +356,9 @@ private:
     }
 
     keel::String m_cacheDir;
+#if !defined(KEEL_FREESTANDING)
     keel::http::HttpClient m_httpClient;
+#endif
     mutable keel::Mutex m_mutex{};
     mutable keel::LruCache<SlippyTileKey, CacheEntry, 32, SlippyTileKeyHash> m_ramCache{};
     mutable keel::Atomic<keel::u64> m_accessCounter{1};
