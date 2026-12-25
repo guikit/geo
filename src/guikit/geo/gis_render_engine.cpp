@@ -1,5 +1,6 @@
 #include "gis_render_internal.hpp"
 #include "guikit/geo/polygon_triangulator.hpp"
+#include "guikit/graphics/draw_list.hpp"
 #include "keel/algo.h"
 #include "keel/format.h"
 #include "keel/math.h"
@@ -203,6 +204,7 @@ GisRenderStats GisRenderEngine::RenderLayers(
                         layer.uid, dirtiedBoxes, s_frameCounter
                     );
                 }
+                ++const_cast<geo::GeoLayer&>(layer).windowGeneration;
                 GetCursorHitCache().Clear();
             }
         } else if (layer.pager->NeedsSpatialWindowUpdate(
@@ -321,9 +323,326 @@ GisRenderStats GisRenderEngine::RenderLayers(
 
     keel::f64 rasterMs = 0.0;
     const keel::usize numVisTiles = viewState.visibleTiles.size();
-    const bool useCpuVectorTileCache = cfg.useVectorTileCache && !viewState.visibleTiles.empty() &&
+    guikit::ICanvas* activeCanvas = scene.GetCanvas();
+    guikit::IRetainedLayerCanvas* gpuLayerCanvas = (activeCanvas != nullptr && !activeCanvas->UsesCpuFramebuffer())
+        ? activeCanvas->QueryRetainedLayerCanvas()
+        : nullptr;
+    const bool useGpuVectorTileCache = cfg.useVectorTileCache && !viewState.visibleTiles.empty() &&
+                                       (gpuLayerCanvas != nullptr);
+    const bool useCpuVectorTileCache = !useGpuVectorTileCache && cfg.useVectorTileCache && !viewState.visibleTiles.empty() &&
                                        guikit::HasDefaultVectorCanvasFactory();
-    if (useCpuVectorTileCache) {
+    if (useGpuVectorTileCache) {
+        const keel::u64 rasterPassStartUs = keel::monotonic_us();
+        const keel::u32 tileSizePx = configuredTileSizePx;
+        const keel::f32 tileSizeF = keel::as<keel::f32>(tileSizePx);
+
+        PerLayerTileCacheManager& cache = GetTileCache();
+        if (useBasemapOverlay) {
+            cache.SyncConfig(cfg, viewState.crs, basemapSourceId);
+            cache.PinVisibleBasemapTiles(viewState.visibleTiles, s_frameCounter);
+            keel::Array<AsyncBasemapResult> completedBasemapTiles;
+            GetAsyncStreamer().DrainCompletedBasemapTiles(completedBasemapTiles);
+            for (AsyncBasemapResult& bm : completedBasemapTiles) {
+                if (cache.StoreBasemapTile(bm.sourceId.as_ref(), bm.tileKey, keel::move(bm.image), s_frameCounter)) {
+                    ++stats.cachedTilesRendered;
+                }
+            }
+        }
+
+        struct OrderedGpuLayer {
+            keel::usize layerIdx{0};
+            const geo::GeoLayer* layer{nullptr};
+            keel::u64 styleHash{0};
+            keel::u8 opacityByte{255};
+            keel::i32 cartoRank{90};
+        };
+        keel::Array<OrderedGpuLayer> gpuLayers;
+        gpuLayers.reserve(layers.size());
+        for (keel::usize li = 0; li < layers.size(); ++li) {
+            const geo::GeoLayer& lyr = layers[li];
+            if (!lyr.visible || (lyr.polygonFeatureCount == 0 && lyr.lineFeatureCount == 0)) continue;
+            keel::f32 effectiveOpacity = 1.0f;
+            if (lyr.polygonFeatureCount > 0 && lyr.style.renderFill) {
+                effectiveOpacity = keel::clamp(lyr.style.fillOpacity, 0.0f, 1.0f);
+                if (useBasemapOverlay && lyr.HasChartClass(geo::ChartFeatureClass::DepthArea)) {
+                    effectiveOpacity *= keel::clamp(cfg.bathymetryOverBasemapOpacity, 0.05f, 1.0f);
+                }
+            }
+            const keel::u8 layerOpacityByte = keel::saturate<keel::u8>(keel::round_i32(effectiveOpacity * 255.0f));
+            if (layerOpacityByte == 0) continue;
+            gpuLayers.push_back(OrderedGpuLayer{
+                .layerIdx = li,
+                .layer = &lyr,
+                .styleHash = ComputeLayerStyleHash(lyr, cfg, viewState.crs),
+                .opacityByte = layerOpacityByte,
+                .cartoRank = CartographicLayerRank(lyr)
+            });
+        }
+        keel::sort(gpuLayers, [](const OrderedGpuLayer& a, const OrderedGpuLayer& b) noexcept {
+            if (a.cartoRank != b.cartoRank) return a.cartoRank < b.cartoRank;
+            return a.layerIdx < b.layerIdx;
+        });
+
+        keel::u64 baseTileSig = keel::hash_args(
+            keel::StringRef("GisGpuTileSigV1"),
+            viewState.crs,
+            tileSizePx,
+            chartBaseBg.ToUint32(),
+            useBasemapOverlay,
+            basemapSourceId,
+            basemapOpacityByte
+        );
+        for (const OrderedGpuLayer& entry : gpuLayers) {
+            keel::hash_append(
+                baseTileSig,
+                entry.layer->uid,
+                entry.styleHash,
+                entry.opacityByte,
+                entry.layer->windowGeneration,
+                entry.layer->features.size()
+            );
+        }
+
+        const guikit::Vec2 viewCenterW = map.GeoToWorld(viewState.center);
+        struct PendingGpuCell {
+            keel::usize cellIdx{0};
+            keel::u64 tileKey{0};
+            keel::u64 stateHash{0};
+            keel::f32 distSq{0.0f};
+            bool bmReady{true};
+        };
+        keel::Array<PendingGpuCell> pendingGpuCells;
+        pendingGpuCells.reserve(numVisTiles);
+
+        for (keel::usize ci = 0; ci < numVisTiles; ++ci) {
+            const guikit::OsmTileCell& cell = viewState.visibleTiles[ci];
+            const TileCoordKey bmKey{cell.id.z, cell.id.x, cell.id.y};
+            const keel::f32 cx = cell.worldRect.x + cell.worldRect.w * 0.5f;
+            const keel::f32 cy = cell.worldRect.y + cell.worldRect.h * 0.5f;
+            const keel::f32 dx = cx - viewCenterW.x;
+            const keel::f32 dy = cy - viewCenterW.y;
+            const keel::f32 cellDistSq = dx * dx + dy * dy;
+
+            const geo::RasterTileImage* bmImg = nullptr;
+            keel::u64 bmGen = 0u;
+            bool bmReady = true;
+            if (useBasemapOverlay) {
+                bmImg = cache.FindBasemapTile(bmKey, s_frameCounter, &bmGen);
+                if (!bmImg) {
+                    const geo::SlippyTileKey reqKey{cell.id.z, cell.id.x, cell.id.y, tileSizePx};
+                    auto cachedBm = activeBasemapProvider->TryGetCachedTile(reqKey);
+                    if (cachedBm && cachedBm->IsValid()) {
+                        keel::discard(cache.StoreBasemapTile(basemapSourceId, reqKey, keel::move(cachedBm), s_frameCounter));
+                        bmImg = cache.FindBasemapTile(bmKey, s_frameCounter, &bmGen);
+                    } else {
+                        GetAsyncStreamer().EnqueueBasemapTileJob(activeBasemapProvider, reqKey, cellDistSq);
+                        bmReady = false;
+                    }
+                }
+            }
+
+            const keel::u64 gpuTileKey = keel::hash_args(
+                keel::StringRef("GisGpuTile"),
+                cell.id.z, cell.id.x, cell.id.y, tileSizePx
+            );
+            const keel::u64 cellStateHash = keel::hash_args(
+                baseTileSig,
+                bmGen,
+                bmImg ? bmImg->width : 0u,
+                bmImg ? bmImg->height : 0u,
+                bmImg != nullptr
+            );
+
+            if (scene.IsCachedLayerValidScaled(gpuTileKey, cellStateHash)) {
+                scene.DrawCachedLayer(gpuTileKey, cellStateHash, cell.worldRect, 8.0f);
+                ++stats.cachedTilesHit;
+                if (!bmReady) ++stats.cachedTilesPending;
+                continue;
+            }
+            pendingGpuCells.push_back(PendingGpuCell{
+                .cellIdx = ci,
+                .tileKey = gpuTileKey,
+                .stateHash = cellStateHash,
+                .distSq = cellDistSq,
+                .bmReady = bmReady
+            });
+        }
+
+        if (!pendingGpuCells.empty()) {
+            keel::sort(pendingGpuCells, [](const PendingGpuCell& a, const PendingGpuCell& b) noexcept {
+                if (a.distSq != b.distSq) return a.distSq < b.distSq;
+                return a.cellIdx < b.cellIdx;
+            });
+
+            const keel::f32 baseBudgetMs = keel::clamp(cfg.tileRenderBudgetMs, 1.0f, 30.0f);
+            const keel::f32 effectiveBudgetMs = isPanning ? keel::min(baseBudgetMs, 4.5f) : baseBudgetMs;
+            const keel::u64 deadlineUs = frameRenderStartUs + keel::as<keel::u64>(effectiveBudgetMs * 1000.0f);
+
+            struct GpuTileSortItem {
+                keel::u32 featIdx;
+                keel::i32 painterRank;
+                keel::f32 sortDepth;
+                keel::f32 maxDimPx;
+            };
+            keel::Array<keel::u32> queryIndices;
+            keel::Array<GpuTileSortItem> sorted;
+            keel::Array<AsyncTileCandidate> layerCandidates;
+            guikit::VectorPath fillPath;
+            guikit::VectorPath strokePath;
+            keel::Array<guikit::Vec2> clippedRing;
+            keel::Array<guikit::Vec2> scratchA;
+            keel::Array<guikit::Vec2> scratchB;
+            fillPath.Reserve(256, 256);
+            strokePath.Reserve(512, 512);
+
+            keel::usize bakedThisFrame = 0;
+            for (keel::usize pi = 0; pi < pendingGpuCells.size(); ++pi) {
+                const PendingGpuCell& task = pendingGpuCells[pi];
+                const guikit::OsmTileCell& cell = viewState.visibleTiles[task.cellIdx];
+                if (bakedThisFrame >= 2u && keel::monotonic_us() >= deadlineUs) {
+                    ++stats.cachedTilesPending;
+                    if (cfg.showLoadingTilePlaceholders) {
+                        DrawLoadingTilePlaceholder(scene, cell, zoom, invZ, darkChartSurface, /*hasPreview=*/false, s_frameCounter);
+                    }
+                    continue;
+                }
+
+                const CellNorm3857Bounds cb = ComputeCellNorm3857Bounds(cell, viewState.crs);
+                const keel::f32 marginU = cb.spanU * (kTileGuardBandPx / tileSizeF);
+                const keel::f32 marginV = cb.spanV * (kTileGuardBandPx / tileSizeF);
+                const guikit::Rect cellQueryBox(
+                    cb.u0 - marginU,
+                    cb.v0 - marginV,
+                    (cb.u1 - cb.u0) + 2.0f * marginU,
+                    (cb.v1 - cb.v0) + 2.0f * marginV
+                );
+
+                guikit::DrawList* tileList = scene.AllocLayerDrawList();
+                if (!tileList) {
+                    ++stats.cachedTilesPending;
+                    continue;
+                }
+                guikit::DrawListRecorder rec(*tileList, activeCanvas);
+                rec.Begin(tileSizePx, tileSizePx, 1.0f);
+                rec.DrawRect(guikit::Rect(0.0f, 0.0f, tileSizeF, tileSizeF), chartBaseBg);
+
+                if (useBasemapOverlay) {
+                    const TileCoordKey bmKey{cell.id.z, cell.id.x, cell.id.y};
+                    keel::u64 bmGen = 0u;
+                    if (const geo::RasterTileImage* bm = cache.FindBasemapTile(bmKey, s_frameCounter, &bmGen)) {
+                        const keel::u64 bmTexKey = keel::hash_args(
+                            keel::StringRef("GisBm"), basemapSourceId, cell.id.z, cell.id.x, cell.id.y
+                        );
+                        const keel::u64 bmTexGen = keel::hash_args(bmGen, bm->width, bm->height);
+                        rec.DrawCachedPixels(
+                            bmTexKey,
+                            bmTexGen,
+                            {bm->rgbaPixels, bm->width, bm->height},
+                            guikit::Rect(0.0f, 0.0f, tileSizeF, tileSizeF),
+                            0.0f,
+                            basemapOpacityByte
+                        );
+                    }
+                }
+
+                for (const OrderedGpuLayer& entry : gpuLayers) {
+                    const geo::GeoLayer& layer = *entry.layer;
+                    if (!layer.normBounds.Intersects(cellQueryBox) || layer.features.empty()) continue;
+
+                    queryIndices.clear();
+                    layer.spatialIndex.query_box(
+                        keel::RTreeBox<keel::f32>::from_xywh(
+                            cellQueryBox.x, cellQueryBox.y, cellQueryBox.w, cellQueryBox.h
+                        ),
+                        [&](keel::u32 fi) { queryIndices.push_back(fi); }
+                    );
+                    if (queryIndices.empty()) continue;
+
+                    sorted.clear();
+                    sorted.reserve(queryIndices.size());
+                    for (keel::u32 fi : queryIndices) {
+                        if (fi >= layer.features.size()) continue;
+                        const geo::GeoFeature& feat = layer.features[fi];
+                        if (ShouldSkipFeatureAtZoom(feat, cell.id.z, cfg)) continue;
+                        if (!feat.HasPolygons() && !feat.HasLines()) continue;
+                        const keel::f32 featWpx = (feat.normBounds.w / cb.spanU) * tileSizeF;
+                        const keel::f32 featHpx = (feat.normBounds.h / cb.spanV) * tileSizeF;
+                        const keel::f32 maxDimPx = keel::max(featWpx, featHpx);
+                        if (cfg.lodSimplification && maxDimPx < 1.25f) continue;
+                        const keel::f32 d = !keel::is_nan(feat.minDepthMeters) ? feat.minDepthMeters
+                                          : (!keel::is_nan(feat.depthMeters) ? feat.depthMeters : 10000.0f);
+                        sorted.push_back({fi, CartographicPainterRank(feat), d, maxDimPx});
+                    }
+                    if (sorted.empty()) continue;
+
+                    keel::sort(sorted, [](const GpuTileSortItem& a, const GpuTileSortItem& b) noexcept {
+                        if (a.painterRank != b.painterRank) return a.painterRank < b.painterRank;
+                        if (a.sortDepth != b.sortDepth) return a.sortDepth > b.sortDepth;
+                        return a.featIdx < b.featIdx;
+                    });
+
+                    layerCandidates.clear();
+                    layerCandidates.reserve(sorted.size());
+                    for (const GpuTileSortItem& si : sorted) {
+                        const geo::GeoFeature& feat = layer.features[si.featIdx];
+                        const bool wasLoaded = feat.geometryLoaded;
+                        if (!feat.EnsureGeometryLoaded(s_frameCounter)) continue;
+                        if (!wasLoaded) ++stats.pagedInFeaturesThisFrame;
+                        if (!feat.sharedGeometry) {
+                            feat.sharedGeometry = feat.BuildDecodedGeometryPayload();
+                        }
+                        if (!feat.sharedGeometry) continue;
+
+                        ResolvedFeatureStyle st = ResolveMarineFeatureStyle(layer, feat, cfg, /*bakeFillOpacity=*/true);
+                        if (useBasemapOverlay && feat.chartClass == geo::ChartFeatureClass::DepthArea) {
+                            const keel::f32 mult = keel::clamp(cfg.bathymetryOverBasemapOpacity, 0.05f, 1.0f);
+                            st.fillColor.a = keel::saturate<keel::u8>(keel::round_i32(keel::as<keel::f32>(st.fillColor.a) * mult));
+                        }
+                        layerCandidates.push_back(AsyncTileCandidate{
+                            .featureIndex = si.featIdx,
+                            .featureUid = feat.uid,
+                            .sqliteRowId = feat.sqliteRowId,
+                            .srsId = feat.srsId,
+                            .chartClass = feat.chartClass,
+                            .maxDimPx = si.maxDimPx,
+                            .style = st,
+                            .payload = feat.sharedGeometry
+                        });
+                    }
+
+                    if (!layerCandidates.empty()) {
+                        keel::discard(EmitCandidatesToTileCanvas(
+                            rec,
+                            fillPath,
+                            strokePath,
+                            clippedRing,
+                            scratchA,
+                            scratchB,
+                            layerCandidates.as_ref(),
+                            cell,
+                            viewState.crs,
+                            tileSizePx,
+                            cellQueryBox,
+                            cfg.lodSimplification,
+                            cfg.lodPixelTolerance
+                        ));
+                    }
+                }
+
+                scene.BakeAndDrawCachedLayer(task.tileKey, task.stateHash, {tileSizeF, tileSizeF}, tileList, cell.worldRect, 8.0f);
+                ++bakedThisFrame;
+                ++stats.cachedTilesRendered;
+                if (!task.bmReady) {
+                    ++stats.cachedTilesPending;
+                }
+            }
+        }
+
+        if (useBasemapOverlay) {
+            stats.cachedTilesPending += GetAsyncStreamer().GetPendingBasemapCount();
+        }
+        rasterMs = keel::as<keel::f64>(keel::monotonic_us() - rasterPassStartUs) * 0.001;
+    } else if (useCpuVectorTileCache) {
         const keel::u64 rasterPassStartUs = keel::monotonic_us();
         PerLayerTileCacheManager& cache = GetTileCache();
         cache.SyncConfig(cfg, viewState.crs, basemapSourceId);
@@ -701,7 +1020,13 @@ GisRenderStats GisRenderEngine::RenderLayers(
             const bool hasPixels = (comp != nullptr && !comp->pixels.empty());
             const bool isComplete = (hasPixels && comp->isComplete);
             if (hasPixels) {
-                scene.DrawPixels(
+                const keel::u64 texKey = keel::hash_args(
+                    keel::StringRef("GisCpuComp"), cell.id.z, cell.id.x, cell.id.y, tileSizePx
+                );
+                const keel::u64 texGen = keel::hash_args(comp->compositeSignature, comp->lastUpdatedFrame);
+                scene.DrawCachedPixels(
+                    texKey,
+                    texGen,
                     {comp->pixels, tileSizePx, tileSizePx},
                     cell.worldRect,
                     0.0f,
@@ -754,8 +1079,15 @@ GisRenderStats GisRenderEngine::RenderLayers(
                         GetAsyncStreamer().EnqueueBasemapTileJob(activeBasemapProvider, bmKey, dx * dx + dy * dy);
                     }
                 }
-                if (const geo::RasterTileImage* bm = cache.FindBasemapTile(key, s_frameCounter)) {
-                    scene.DrawPixels(
+                keel::u64 bmGen = 0u;
+                if (const geo::RasterTileImage* bm = cache.FindBasemapTile(key, s_frameCounter, &bmGen)) {
+                    const keel::u64 bmTexKey = keel::hash_args(
+                        keel::StringRef("GisBm"), basemapSourceId, cell.id.z, cell.id.x, cell.id.y
+                    );
+                    const keel::u64 bmTexGen = keel::hash_args(bmGen, bm->width, bm->height);
+                    scene.DrawCachedPixels(
+                        bmTexKey,
+                        bmTexGen,
                         {bm->rgbaPixels, bm->width, bm->height},
                         cell.worldRect,
                         0.0f,
@@ -786,12 +1118,18 @@ GisRenderStats GisRenderEngine::RenderLayers(
                 return a.layerIdx < b.layerIdx;
             });
 
+        const bool isMercatorDirect = (viewState.crs == guikit::MapCrs::EPSG3857_WebMercator);
+        const keel::f32 mercWorldSize = isMercatorDirect
+            ? ((map.GeoToWorld({0.0, 90.0}).x - map.GeoToWorld({0.0, 0.0}).x) * 4.0f)
+            : 2048.0f;
+        keel::Array<guikit::ColoredVertex2D> directTriBatch;
         keel::Array<keel::u32> visIndices;
         for (keel::i32 pass = 0; pass < 2; ++pass) {
             for (const OrderedDirectLayer& entry : orderedLayers) {
                 const geo::GeoLayer& layer = *entry.layer;
                 if (pass == 0 && layer.polygonFeatureCount == 0) continue;
                 if (pass == 1 && layer.lineFeatureCount == 0 && layer.polygonFeatureCount == 0) continue;
+                directTriBatch.clear();
 
                 visIndices.clear();
                 layer.spatialIndex.query_box(
@@ -835,15 +1173,21 @@ GisRenderStats GisRenderEngine::RenderLayers(
                                     const keel::f32 mult = keel::clamp(cfg.bathymetryOverBasemapOpacity, 0.05f, 1.0f);
                                     fillCol.a = keel::saturate<keel::u8>(keel::round_i32(keel::as<keel::f32>(fillCol.a) * mult));
                                 }
-                                for (const geo::GeoTriangle& tri : poly.triangles) {
-                                    scene.DrawTriangle(
-                                        map.GeoToWorld(tri.a),
-                                        map.GeoToWorld(tri.b),
-                                        map.GeoToWorld(tri.c),
-                                        fillCol
-                                    );
-                                    ++stats.renderedTriangles;
+                                if (isMercatorDirect && poly.normTriangles.size() == poly.triangles.size() * 3u) {
+                                    for (const guikit::Vec2& nt : poly.normTriangles) {
+                                        directTriBatch.push_back(guikit::ColoredVertex2D{
+                                            guikit::Vec2{nt.x * mercWorldSize, nt.y * mercWorldSize},
+                                            fillCol
+                                        });
+                                    }
+                                } else {
+                                    for (const geo::GeoTriangle& tri : poly.triangles) {
+                                        directTriBatch.push_back(guikit::ColoredVertex2D{map.GeoToWorld(tri.a), fillCol});
+                                        directTriBatch.push_back(guikit::ColoredVertex2D{map.GeoToWorld(tri.b), fillCol});
+                                        directTriBatch.push_back(guikit::ColoredVertex2D{map.GeoToWorld(tri.c), fillCol});
+                                    }
                                 }
+                                stats.renderedTriangles += poly.triangles.size();
                             }
                             if (st.renderStroke) {
                                 DrawWorldRing(map, scene, poly.exteriorRing, st.strokeColor, st.strokeWidthPx * invZ,
@@ -864,6 +1208,9 @@ GisRenderStats GisRenderEngine::RenderLayers(
                                 minSegWorldSq, false, false, 0.0f, handleFill, stats.renderedVertices);
                         }
                     }
+                }
+                if (pass == 0 && !directTriBatch.empty()) {
+                    scene.DrawTriangles(directTriBatch.as_ref());
                 }
             }
         }

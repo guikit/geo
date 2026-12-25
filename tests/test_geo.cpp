@@ -1037,6 +1037,174 @@ void TestGeoJsonKeelJsonRoundTripAndSaveToFile() {
     keel::println("  [PASS] TestGeoJsonKeelJsonRoundTripAndSaveToFile completed");
 }
 
+static void TestGisGpuVectorTileCacheAndDirectBatching() {
+    using namespace guikit;
+    using namespace guikit::geo;
+
+    class MockGisGpuCanvas final : public NullCanvas, public IRetainedLayerCanvas {
+    public:
+        keel::u32 bakeCount{0u};
+        keel::u32 drawCachedLayerCount{0u};
+        keel::u32 drawTrianglesCount{0u};
+        keel::u32 drawTriangleCount{0u};
+        struct MockLayer {
+            keel::u64 hash{0u};
+            keel::u32 w{0u};
+            keel::u32 h{0u};
+        };
+        keel::HashMap<keel::u64, MockLayer> layers;
+
+        [[nodiscard]] IRetainedLayerCanvas* QueryRetainedLayerCanvas() noexcept override { return this; }
+        [[nodiscard]] const IRetainedLayerCanvas* QueryRetainedLayerCanvas() const noexcept override { return this; }
+
+        [[nodiscard]] bool IsCachedLayerValid(keel::u64 k, keel::u64 h, Vec2 sz, keel::f32 scale) const noexcept override {
+            const auto* f = layers.get(k);
+            if (!f || f->hash != h) return false;
+            const keel::u32 pw = keel::max(1u, keel::round_u32(sz.x * scale));
+            const keel::u32 ph = keel::max(1u, keel::round_u32(sz.y * scale));
+            return f->w == pw && f->h == ph;
+        }
+        [[nodiscard]] bool IsCachedLayerValidScaled(keel::u64 k, keel::u64 h, keel::u32* outW, keel::u32* outH) const noexcept override {
+            const auto* f = layers.get(k);
+            if (!f || f->hash != h) return false;
+            if (outW) *outW = f->w;
+            if (outH) *outH = f->h;
+            return true;
+        }
+        [[nodiscard]] bool DrawCachedLayer(keel::u64 k, keel::u64 h, Rect) override {
+            if (!IsCachedLayerValidScaled(k, h, nullptr, nullptr)) return false;
+            ++drawCachedLayerCount;
+            return true;
+        }
+        [[nodiscard]] bool DrawCachedLayerScaled(keel::u64 k, keel::u64 h, Rect, keel::f32) override {
+            return DrawCachedLayer(k, h, Rect{});
+        }
+        bool BakeCachedLayer(keel::u64 k, keel::u64 h, Vec2 sz, const DrawList&) override {
+            ++bakeCount;
+            const keel::f32 s = GetScale() > 0.0f ? GetScale() : 1.0f;
+            layers.put(k, MockLayer{h, keel::max(1u, keel::round_u32(sz.x * s)), keel::max(1u, keel::round_u32(sz.y * s))});
+            return true;
+        }
+        void InvalidateCachedLayer(keel::u64 k) noexcept override {
+            layers.remove(k);
+        }
+
+        void DrawTriangle(Vec2, Vec2, Vec2, Color, Color = Color(0, 0, 0, 0), keel::f32 = 0.0f) override {
+            ++drawTriangleCount;
+        }
+        void DrawTriangles(keel::ArrayRef<ColoredVertex2D>) override {
+            ++drawTrianglesCount;
+        }
+    };
+
+    // Build a tiny synthetic polygon layer covering [44.58..44.62, 33.48..33.52]
+    GeoLayer layer;
+    layer.name = keel::String::from("SyntheticDepth");
+    layer.visible = true;
+    layer.dominantChartClass = ChartFeatureClass::DepthArea;
+    layer.style.renderFill = true;
+    layer.style.renderStroke = false;
+    GeoFeature feat;
+    feat.type = GeometryType::Polygon;
+    feat.chartClass = ChartFeatureClass::DepthArea;
+    feat.depthMeters = 5.0f;
+    GeoPolygon poly;
+    poly.exteriorRing.push_back({44.58, 33.48});
+    poly.exteriorRing.push_back({44.58, 33.52});
+    poly.exteriorRing.push_back({44.62, 33.52});
+    poly.exteriorRing.push_back({44.62, 33.48});
+    feat.polygons.push_back(keel::move(poly));
+    feat.geometryLoaded = true;
+    layer.features.push_back(keel::move(feat));
+    layer.FinalizeLayer(1u, true);
+
+    // 1. GPU Vector Tile Cache path: Frame 1 bakes tiles, Frame 2 hits cache with 0 re-bakes
+    {
+        MockGisGpuCanvas canvas;
+        Context ui;
+        ui.BindCanvas(&canvas);
+        GisRenderConfig cfg{};
+        cfg.useVectorTileCache = true;
+        cfg.showOsmBasemap = false;
+        cfg.showSoundings = false;
+        cfg.showFeatureCallouts = false;
+        cfg.tileRenderBudgetMs = 30.0f;
+        keel::u64 selected = 0u;
+
+        auto renderMap = [&]() -> GisRenderStats {
+            GisRenderStats st{};
+            ui.BeginFrame({640.0f, 480.0f}, 1.0f);
+            if (auto map = MapView::Open(ui, {
+                .initialCenter = {44.60, 33.50},
+                .initialTileZoom = 12.0f,
+                .showBorderRulers = false,
+                .showScaleBarOverlay = false,
+                .width = SizeMode::Stretch,
+                .height = SizeMode::Stretch,
+                .showControls = false
+            })) {
+                st = GisRenderEngine::RenderLayers(map, keel::ArrayRef<GeoLayer>(&layer, 1u), cfg, selected, false);
+            }
+            ui.EndFrame(canvas);
+            return st;
+        };
+
+        // Frame 1 initializes Scene layout/camera (640x480 @ z=12); Frame 2 bakes settled z=12 tiles
+        keel::discard(renderMap());
+        ui.InvalidateAll();
+        GisRenderStats s1 = renderMap();
+        for (keel::i32 i = 0; i < 8 && s1.cachedTilesPending > 0; ++i) {
+            ui.InvalidateAll();
+            s1 = renderMap();
+        }
+        const keel::u32 bakesAfterWarm = canvas.bakeCount;
+        CHECK(bakesAfterWarm > 0u);
+        CHECK(canvas.drawCachedLayerCount > 0u);
+
+        ui.InvalidateAll();
+        const GisRenderStats s2 = renderMap();
+        CHECK(s2.cachedTilesHit > 0u);
+        CHECK(s2.cachedTilesRendered == 0u);
+        CHECK(canvas.bakeCount == bakesAfterWarm);
+    }
+
+    // 2. Direct mode (useVectorTileCache = false): polygon fills are batched via DrawTriangles
+    {
+        MockGisGpuCanvas canvas;
+        Context ui;
+        ui.BindCanvas(&canvas);
+        GisRenderConfig cfg{};
+        cfg.useVectorTileCache = false;
+        cfg.showOsmBasemap = false;
+        cfg.showSoundings = false;
+        cfg.showFeatureCallouts = false;
+        keel::u64 selected = 0u;
+
+        auto renderDirect = [&]() {
+            ui.BeginFrame({640.0f, 480.0f}, 1.0f);
+            if (auto map = MapView::Open(ui, {
+                .initialCenter = {44.60, 33.50},
+                .initialTileZoom = 12.0f,
+                .showBorderRulers = false,
+                .showScaleBarOverlay = false,
+                .width = SizeMode::Stretch,
+                .height = SizeMode::Stretch,
+                .showControls = false
+            })) {
+                keel::discard(GisRenderEngine::RenderLayers(map, keel::ArrayRef<GeoLayer>(&layer, 1u), cfg, selected, false));
+            }
+            ui.EndFrame(canvas);
+        };
+        renderDirect(); // settle Scene layout & camera
+        ui.InvalidateAll();
+        renderDirect(); // settled frame renders polygon batch
+        CHECK(canvas.drawTrianglesCount > 0u);
+        CHECK(canvas.drawTriangleCount == 0u);
+    }
+
+    keel::println("  [PASS] TestGisGpuVectorTileCacheAndDirectBatching completed");
+}
+
 int main() {
     keel::println("[RUN] Testing GuiKit Geo module...");
 #if !defined(GUIKIT_HAS_BACKEND_THORVG) || !GUIKIT_HAS_BACKEND_THORVG
@@ -1054,6 +1222,7 @@ int main() {
     TestGisAsyncTileStreamingStress();
     TestGisFeatureSelectionAndEmptyClickDeselect();
     TestGeoJsonKeelJsonRoundTripAndSaveToFile();
+    TestGisGpuVectorTileCacheAndDirectBatching();
     if (g_failures == 0) {
         keel::println("[PASS] All GuiKit Geo tests passed successfully!");
         return 0;

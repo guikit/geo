@@ -194,6 +194,7 @@ keel::f64 PolygonTriangulator::SignedAreaLonLat(keel::ArrayRef<guikit::GeoCoord>
 
 void PolygonTriangulator::TriangulatePolygon(GeoPolygon& poly) {
     poly.triangles.clear();
+    poly.normTriangles.clear();
     poly.hasValidBounds = false;
 
     for (const auto& pt : poly.exteriorRing) {
@@ -341,6 +342,15 @@ void PolygonTriangulator::TriangulatePolygon(GeoPolygon& poly) {
         const guikit::GeoCoord c = contour[indices[2]];
         if (keel::abs(Cross2D(a, b, c)) > kEps) {
             poly.triangles.push_back({a, b, c});
+        }
+    }
+
+    if (!poly.triangles.empty()) {
+        poly.normTriangles.reserve(poly.triangles.size() * 3u);
+        for (const GeoTriangle& tri : poly.triangles) {
+            poly.normTriangles.push_back(guikit::MapGrid::GeoToNormalized(tri.a, guikit::MapCrs::EPSG3857_WebMercator));
+            poly.normTriangles.push_back(guikit::MapGrid::GeoToNormalized(tri.b, guikit::MapCrs::EPSG3857_WebMercator));
+            poly.normTriangles.push_back(guikit::MapGrid::GeoToNormalized(tri.c, guikit::MapCrs::EPSG3857_WebMercator));
         }
     }
 }

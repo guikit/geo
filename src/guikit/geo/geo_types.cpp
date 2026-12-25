@@ -360,6 +360,7 @@ keel::usize GeoFeature::RefreshResidentHeapBytes() const noexcept {
         bytes += poly.normExterior.capacity() * sizeof(guikit::Vec2);
         bytes += poly.normExteriorLod.capacity() * sizeof(guikit::Vec2);
         bytes += poly.triangles.capacity() * sizeof(GeoTriangle);
+        bytes += poly.normTriangles.capacity() * sizeof(guikit::Vec2);
         for (const auto& hole : poly.interiorRings) {
             bytes += hole.capacity() * sizeof(guikit::GeoCoord);
         }

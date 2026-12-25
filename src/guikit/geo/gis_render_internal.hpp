@@ -164,6 +164,24 @@ struct AsyncTileCandidate {
     keel::Arc<const geo::DecodedGeometryPayload> payload;
 };
 
+bool EmitCandidatesToTileCanvas(
+    guikit::ICanvas& canvas,
+    guikit::VectorPath& fillPath,
+    guikit::VectorPath& strokePath,
+    keel::Array<guikit::Vec2>& clippedRing,
+    keel::Array<guikit::Vec2>& scratchA,
+    keel::Array<guikit::Vec2>& scratchB,
+    keel::ArrayRef<AsyncTileCandidate> candidates,
+    const guikit::OsmTileCell& cell,
+    guikit::MapCrs crs,
+    keel::u32 tileSizePx,
+    const guikit::Rect& queryBox,
+    bool lodSimplification,
+    keel::f32 lodPixelTolerance,
+    void (*beforeFirstDraw)(void*) noexcept = nullptr,
+    void* beforeFirstDrawCtx = nullptr
+);
+
 void RasterizeCandidatesToPixels(
     guikit::ICanvas& canvas,
     guikit::VectorPath& fillPath,
@@ -397,6 +415,10 @@ private:
         keel::Array<guikit::Vec2> scratchB;
     };
 
+    void EnsureWindowWorkerLocked();
+    void EnsureTileWorkersLocked();
+    void EnsureBasemapWorkersLocked();
+
     void WindowWorkerLoop();
     void TileWorkerLoop();
     void BasemapWorkerLoop();
@@ -496,7 +518,8 @@ public:
     [[nodiscard]] bool HasBasemapTile(const TileCoordKey& key) const noexcept;
     [[nodiscard]] const geo::RasterTileImage* FindBasemapTile(
         const TileCoordKey& key,
-        keel::u64 frameTick = 0ULL
+        keel::u64 frameTick = 0ULL,
+        keel::u64* outGeneration = nullptr
     ) noexcept;
     [[nodiscard]] keel::u64 GetBasemapGeneration() const noexcept { return m_basemapGeneration; }
     bool StoreBasemapTile(
@@ -558,6 +581,7 @@ private:
     struct CachedBasemapTile {
         keel::Arc<const geo::RasterTileImage> image;
         keel::u64 lastUsedFrame{0};
+        keel::u64 generation{0};
     };
 
     void ReleaseTilePixels(CachedVectorTile& tile) noexcept;

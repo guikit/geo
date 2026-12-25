@@ -110,6 +110,7 @@ struct GeoPolygon {
     keel::Array<GeoTriangle> triangles{};
 
     // Pre-projected normalized Web Mercator [0..1]x[0..1] coordinates & Douglas-Peucker LOD
+    keel::Array<guikit::Vec2> normTriangles{};
     keel::Array<guikit::Vec2> normExterior{};
     keel::Array<guikit::Vec2> normExteriorLod{};
     keel::Array<keel::Array<guikit::Vec2>> normInterior{};
@@ -131,6 +132,7 @@ struct GeoPolygon {
         copy.exteriorRing = exteriorRing.clone();
         copy.interiorRings = interiorRings.clone();
         copy.triangles = triangles.clone();
+        copy.normTriangles = normTriangles.clone();
         copy.normExterior = normExterior.clone();
         copy.normExteriorLod = normExteriorLod.clone();
         copy.normInterior = normInterior.clone();

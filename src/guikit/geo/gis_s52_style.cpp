@@ -934,7 +934,7 @@ void BlendStraightRgbaBasemapOntoComposite(
     }
 }
 
-void RasterizeCandidatesToPixels(
+bool EmitCandidatesToTileCanvas(
     guikit::ICanvas& canvas,
     guikit::VectorPath& fillPath,
     guikit::VectorPath& strokePath,
@@ -948,8 +948,8 @@ void RasterizeCandidatesToPixels(
     const guikit::Rect& queryBox,
     bool lodSimplification,
     keel::f32 lodPixelTolerance,
-    keel::Array<keel::u32>& outPixels,
-    bool& outHasAnyGeometry
+    void (*beforeFirstDraw)(void*) noexcept,
+    void* beforeFirstDrawCtx
 ) {
     const keel::f32 tileSizeF = keel::as<keel::f32>(tileSizePx);
     const CellNorm3857Bounds cb = ComputeCellNorm3857Bounds(cell, crs);
@@ -958,18 +958,13 @@ void RasterizeCandidatesToPixels(
     const keel::f32 invSpanU = tileSizeF / cb.spanU;
     const keel::f32 invSpanV = tileSizeF / cb.spanV;
 
-    outHasAnyGeometry = false;
-    const auto numTilePxOpt = keel::checked_mul<keel::usize>(tileSizePx, tileSizePx);
-    if (!numTilePxOpt) {
-        GetTilePixelPool().Recycle(outPixels);
-        return;
-    }
-    const keel::usize numTilePx = *numTilePxOpt;
+    bool hasAnyGeometry = false;
     auto ensureCanvasTargeted = [&]() {
-        if (!outHasAnyGeometry) {
-            GetTilePixelPool().AcquireFilled(outPixels, numTilePx, 0u);
-            canvas.SetTarget(outPixels.data(), tileSizePx, tileSizePx, tileSizePx);
-            outHasAnyGeometry = true;
+        if (!hasAnyGeometry) {
+            if (beforeFirstDraw != nullptr) {
+                beforeFirstDraw(beforeFirstDrawCtx);
+            }
+            hasAnyGeometry = true;
         }
     };
 
@@ -1116,6 +1111,62 @@ void RasterizeCandidatesToPixels(
     }
 
     flushActiveStroke();
+    return hasAnyGeometry;
+}
+
+void RasterizeCandidatesToPixels(
+    guikit::ICanvas& canvas,
+    guikit::VectorPath& fillPath,
+    guikit::VectorPath& strokePath,
+    keel::Array<guikit::Vec2>& clippedRing,
+    keel::Array<guikit::Vec2>& scratchA,
+    keel::Array<guikit::Vec2>& scratchB,
+    keel::ArrayRef<AsyncTileCandidate> candidates,
+    const guikit::OsmTileCell& cell,
+    guikit::MapCrs crs,
+    keel::u32 tileSizePx,
+    const guikit::Rect& queryBox,
+    bool lodSimplification,
+    keel::f32 lodPixelTolerance,
+    keel::Array<keel::u32>& outPixels,
+    bool& outHasAnyGeometry
+) {
+    outHasAnyGeometry = false;
+    const auto numTilePxOpt = keel::checked_mul<keel::usize>(tileSizePx, tileSizePx);
+    if (!numTilePxOpt) {
+        GetTilePixelPool().Recycle(outPixels);
+        return;
+    }
+    struct TargetCtx {
+        guikit::ICanvas* canvas;
+        keel::Array<keel::u32>* outPixels;
+        keel::usize numTilePx;
+        keel::u32 tileSizePx;
+    } tctx{&canvas, &outPixels, *numTilePxOpt, tileSizePx};
+
+    auto setupTarget = [](void* raw) noexcept {
+        auto* ctx = static_cast<TargetCtx*>(raw);
+        GetTilePixelPool().AcquireFilled(*ctx->outPixels, ctx->numTilePx, 0u);
+        ctx->canvas->SetTarget(ctx->outPixels->data(), ctx->tileSizePx, ctx->tileSizePx, ctx->tileSizePx);
+    };
+
+    outHasAnyGeometry = EmitCandidatesToTileCanvas(
+        canvas,
+        fillPath,
+        strokePath,
+        clippedRing,
+        scratchA,
+        scratchB,
+        candidates,
+        cell,
+        crs,
+        tileSizePx,
+        queryBox,
+        lodSimplification,
+        lodPixelTolerance,
+        setupTarget,
+        &tctx
+    );
 
     if (outHasAnyGeometry) {
         canvas.End();

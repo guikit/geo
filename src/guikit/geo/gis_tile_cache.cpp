@@ -57,23 +57,41 @@ TilePixelBufferPool& GetTilePixelPool() {
     return s_pool;
 }
 
-AsyncChartStreamer::AsyncChartStreamer() {
-#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
-    if (auto t = keel::Thread::spawn([this]() { WindowWorkerLoop(); }, "gis-window"); t.is_ok()) {
-        m_windowWorker = keel::move(t.value());
-    }
+AsyncChartStreamer::AsyncChartStreamer() = default;
 
-    const keel::u32 hw = keel::max(2u, keel::hardware_concurrency());
-    const keel::u32 numTileWorkers = keel::clamp<keel::u32>(hw / 2u, 2u, 4u);
-    for (keel::u32 i = 0; i < numTileWorkers; ++i) {
-        if (auto t = keel::Thread::spawn([this]() { TileWorkerLoop(); }, "gis-tile"); t.is_ok()) {
-            m_tileWorkers.push_back(keel::move(t.value()));
+void AsyncChartStreamer::EnsureWindowWorkerLocked() {
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    if (!m_windowWorker.joinable() && !m_shutdown.load(keel::MemoryOrder::Acquire)) {
+        if (auto t = keel::Thread::spawn([this]() { WindowWorkerLoop(); }, "gis-window"); t.is_ok()) {
+            m_windowWorker = keel::move(t.value());
         }
     }
+#endif
+}
 
-    for (keel::usize i = 0; i < 2; ++i) {
-        if (auto t = keel::Thread::spawn([this]() { BasemapWorkerLoop(); }, "gis-basemap"); t.is_ok()) {
-            m_basemapWorkers.push_back(keel::move(t.value()));
+void AsyncChartStreamer::EnsureTileWorkersLocked() {
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    if (m_tileWorkers.empty() && !m_shutdown.load(keel::MemoryOrder::Acquire)) {
+        const keel::u32 hw = keel::hardware_concurrency();
+        const keel::u32 numTileWorkers = (hw <= 2u) ? 1u : keel::min<keel::u32>(hw - 1u, 4u);
+        for (keel::u32 i = 0; i < numTileWorkers; ++i) {
+            if (auto t = keel::Thread::spawn([this]() { TileWorkerLoop(); }, "gis-tile"); t.is_ok()) {
+                m_tileWorkers.push_back(keel::move(t.value()));
+            }
+        }
+    }
+#endif
+}
+
+void AsyncChartStreamer::EnsureBasemapWorkersLocked() {
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    if (m_basemapWorkers.empty() && !m_shutdown.load(keel::MemoryOrder::Acquire)) {
+        const keel::u32 hw = keel::hardware_concurrency();
+        const keel::usize numBasemapWorkers = (hw <= 2u) ? 1u : 2u;
+        for (keel::usize i = 0; i < numBasemapWorkers; ++i) {
+            if (auto t = keel::Thread::spawn([this]() { BasemapWorkerLoop(); }, "gis-basemap"); t.is_ok()) {
+                m_basemapWorkers.push_back(keel::move(t.value()));
+            }
         }
     }
 #endif
@@ -226,6 +244,7 @@ void AsyncChartStreamer::RequestSpatialWindow(
         .epoch = GetCurrentEpoch(),
         .activeGenPtr = genPtr
     });
+    EnsureWindowWorkerLocked();
     m_windowCv.notify_one();
 }
 
@@ -337,6 +356,7 @@ void AsyncChartStreamer::EnqueueLayerTileJob(AsyncLayerTileJob&& job) {
             }
         }
         m_pendingTileJobs.push_back(keel::move(job));
+        EnsureTileWorkersLocked();
     }
     m_tileCv.notify_one();
 }
@@ -427,6 +447,7 @@ void AsyncChartStreamer::EnqueueBasemapTileJob(
             .distSq = distSq,
             .epoch = curEpoch
         });
+        EnsureBasemapWorkersLocked();
     }
     m_basemapCv.notify_one();
 }
@@ -1000,12 +1021,22 @@ bool PerLayerTileCacheManager::StoreAsyncLayerTile(AsyncLayerTileResult&& res, k
     return m_basemapTiles.contains(key);
 }
 
-[[nodiscard]] const geo::RasterTileImage* PerLayerTileCacheManager::FindBasemapTile(const TileCoordKey& key, keel::u64 frameTick) noexcept {
+[[nodiscard]] const geo::RasterTileImage* PerLayerTileCacheManager::FindBasemapTile(
+    const TileCoordKey& key,
+    keel::u64 frameTick,
+    keel::u64* outGeneration
+) noexcept {
     if (auto* entry = m_basemapTiles.get(key); entry && entry->image && entry->image->IsValid()) {
         if (frameTick != 0ULL) {
             entry->lastUsedFrame = frameTick;
         }
+        if (outGeneration != nullptr) {
+            *outGeneration = entry->generation;
+        }
         return entry->image.get();
+    }
+    if (outGeneration != nullptr) {
+        *outGeneration = 0u;
     }
     return nullptr;
 }
@@ -1037,8 +1068,8 @@ bool PerLayerTileCacheManager::StoreBasemapTile(
         }
         m_basemapTiles.remove(victimKey);
     }
-    m_basemapTiles.put(key, CachedBasemapTile{.image = keel::move(img), .lastUsedFrame = frameTick});
     ++m_basemapGeneration;
+    m_basemapTiles.put(key, CachedBasemapTile{.image = keel::move(img), .lastUsedFrame = frameTick, .generation = m_basemapGeneration});
 
     if (CompositeTile* comp = m_compositeTiles.get(key)) {
         comp->isComplete = false;
