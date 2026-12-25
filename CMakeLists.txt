@@ -9,6 +9,7 @@ endif()
 option(GUIKIT_GEO_BUILD_TESTS "Build GuiKit Geo unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(GUIKIT_GEO_EMBED_ASSETS "Embed built-in hydrographic GeoJSON chart into binary" ON)
 option(GUIKIT_GEO_INSTALL "Enable CMake install targets for guikit_geo" ${PROJECT_IS_TOP_LEVEL})
+option(GUIKIT_GEO_WITH_HIGHWAY "Enable Google Highway multi-target SIMD in guikit_geo" ON)
 
 if (GUIKIT_GEO_BUILD_TESTS)
     enable_testing()
@@ -51,6 +52,28 @@ set(GUIKIT_GEO_SOURCES
     src/guikit/geo/osm_raster_tile_provider.cpp
     src/guikit/geo/polygon_triangulator.cpp
 )
+set(_GEO_USE_HWY OFF)
+if (GUIKIT_GEO_WITH_HIGHWAY AND TARGET hwy)
+    set(_GEO_USE_HWY ON)
+elseif (GUIKIT_GEO_WITH_HIGHWAY AND NOT KEEL_FREESTANDING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    find_package(hwy QUIET CONFIG)
+    set(_hwy_imported_usable ON)
+    if (MSVC AND TARGET hwy::hwy)
+        get_target_property(_hwy_cfgs hwy::hwy IMPORTED_CONFIGURATIONS)
+        if ((CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug") AND NOT "DEBUG" IN_LIST _hwy_cfgs)
+            set(_hwy_imported_usable OFF)
+        endif()
+    endif()
+    if (TARGET hwy::hwy AND _hwy_imported_usable AND NOT TARGET hwy)
+        add_library(hwy ALIAS hwy::hwy)
+    endif()
+    if (TARGET hwy)
+        set(_GEO_USE_HWY ON)
+    endif()
+endif()
+if (_GEO_USE_HWY)
+    list(APPEND GUIKIT_GEO_SOURCES src/guikit/geo/geo_highway.cpp)
+endif()
 
 set(GUIKIT_GEO_GENERATED_ASSETS_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/geo_embedded_assets.cpp")
 if (GUIKIT_GEO_EMBED_ASSETS)
@@ -83,11 +106,21 @@ add_library(guikit::geo ALIAS guikit_geo)
 set_target_properties(guikit_geo PROPERTIES EXPORT_NAME geo)
 
 target_compile_features(guikit_geo PUBLIC cxx_std_20)
-target_include_directories(guikit_geo PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+target_include_directories(guikit_geo
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 target_link_libraries(guikit_geo PUBLIC guikit::core keel::json)
+if (_GEO_USE_HWY)
+    target_link_libraries(guikit_geo PRIVATE hwy)
+    target_compile_definitions(guikit_geo PRIVATE GUIKIT_GEO_WITH_HIGHWAY=1)
+    if (MSVC AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set_source_files_properties(src/guikit/geo/geo_highway.cpp PROPERTIES COMPILE_OPTIONS "/wd4127;/bigobj")
+    endif()
+endif()
 if (TARGET keel::http AND NOT KEEL_FREESTANDING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
     target_link_libraries(guikit_geo PUBLIC keel::http)
 endif()
@@ -103,6 +136,7 @@ endif()
 if (COMMAND guikit_enforce_guidelines)
     guikit_enforce_guidelines(guikit_geo
         HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        ALLOWED_ANGLE_PREFIXES "hwy/"
         STANDALONE_HEADERS ${_GEO_STANDALONE_HEADERS}
         TEST_NAME guikit_geo_header_purity_scan
     )
@@ -147,7 +181,11 @@ if (GUIKIT_GEO_BUILD_TESTS AND TARGET guikit::guikit AND NOT KEEL_FREESTANDING A
     add_executable(test_geo
         tests/test_geo.cpp
     )
+    target_include_directories(test_geo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(test_geo PRIVATE guikit::geo guikit::guikit)
+    if (_GEO_USE_HWY)
+        target_compile_definitions(test_geo PRIVATE GUIKIT_GEO_WITH_HIGHWAY=1)
+    endif()
     if (TARGET guikit::sdl)
         target_link_libraries(test_geo PRIVATE guikit::sdl)
     endif()

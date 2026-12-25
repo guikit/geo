@@ -1,4 +1,5 @@
 #include "gis_render_internal.hpp"
+#include "guikit/geo/geo_simd.hpp"
 #include "keel/algo.h"
 #include "keel/math.h"
 #include "keel/memory.h"
@@ -1249,6 +1250,11 @@ bool PerLayerTileCacheManager::SeedFallbackFromHierarchy(
     }
 
     if (ancestorTile) {
+#if defined(GUIKIT_GEO_WITH_HIGHWAY) && GUIKIT_GEO_WITH_HIGHWAY
+        UpscaleParentTileQuadrantHwy(
+            comp.pixels.data(), ancestorTile->pixels.data(), m_tileSizePx, key.x, key.y, ancestorShift
+        );
+#else
         const keel::u32 subSpan = m_tileSizePx >> ancestorShift;
         const keel::u32 qx = keel::as<keel::u32>(key.x & ((1 << ancestorShift) - 1)) * subSpan;
         const keel::u32 qy = keel::as<keel::u32>(key.y & ((1 << ancestorShift) - 1)) * subSpan;
@@ -1261,10 +1267,13 @@ bool PerLayerTileCacheManager::SeedFallbackFromHierarchy(
                 dstRow[x] = srcRow[sx];
             }
         }
+#endif
     }
 
     if (foundChildren > 0 && (foundChildren == 4 || ancestorTile != nullptr)) {
+#if !defined(GUIKIT_GEO_WITH_HIGHWAY) || !GUIKIT_GEO_WITH_HIGHWAY
         const keel::u32 kHalf = m_tileSizePx >> 1;
+#endif
         for (keel::i32 dy = 0; dy < 2; ++dy) {
             for (keel::i32 dx = 0; dx < 2; ++dx) {
                 if (!hasChild[dy][dx]) continue;
@@ -1273,6 +1282,9 @@ bool PerLayerTileCacheManager::SeedFallbackFromHierarchy(
                 if (!child || child->pixels.size() != numTilePx) {
                     continue;
                 }
+#if defined(GUIKIT_GEO_WITH_HIGHWAY) && GUIKIT_GEO_WITH_HIGHWAY
+                DownscaleChildTile2xHwy(comp.pixels.data(), child->pixels.data(), m_tileSizePx, dx, dy);
+#else
                 const keel::u32 dstBaseX = keel::as<keel::u32>(dx) * kHalf;
                 const keel::u32 dstBaseY = keel::as<keel::u32>(dy) * kHalf;
                 for (keel::u32 y = 0; y < kHalf; ++y) {
@@ -1282,6 +1294,7 @@ bool PerLayerTileCacheManager::SeedFallbackFromHierarchy(
                         dstRow[x] = srcRow[x << 1];
                     }
                 }
+#endif
             }
         }
     }
@@ -1678,11 +1691,15 @@ bool PerLayerTileCacheManager::BlendBasemapTileOrAncestor(
         if (const CachedBasemapTile* pPtr = m_basemapTiles.get(parentKey);
             pPtr && pPtr->image && pPtr->image->rgbaPixels.size() == numTilePx) {
             const keel::u32* srcData = pPtr->image->rgbaPixels.data();
+            m_upscaledBasemapScratch.resize(numTilePx);
+#if defined(GUIKIT_GEO_WITH_HIGHWAY) && GUIKIT_GEO_WITH_HIGHWAY
+            UpscaleParentTileQuadrantHwy(
+                m_upscaledBasemapScratch.data(), srcData, m_tileSizePx, key.x, key.y, shift
+            );
+#else
             const keel::u32 subSpan = keel::max(1u, m_tileSizePx >> shift);
             const keel::u32 qx = keel::as<keel::u32>(key.x & ((1 << shift) - 1)) * subSpan;
             const keel::u32 qy = keel::as<keel::u32>(key.y & ((1 << shift) - 1)) * subSpan;
-
-            m_upscaledBasemapScratch.resize(numTilePx);
             for (keel::u32 y = 0; y < m_tileSizePx; ++y) {
                 const keel::u32 sy = keel::min(m_tileSizePx - 1u, qy + (y >> shift));
                 const keel::u32* srcRow = srcData + keel::as<keel::usize>(sy) * m_tileSizePx;
@@ -1692,6 +1709,7 @@ bool PerLayerTileCacheManager::BlendBasemapTileOrAncestor(
                     dstRow[x] = srcRow[sx];
                 }
             }
+#endif
             BlendStraightRgbaBasemapOntoComposite(
                 dstPixels, m_upscaledBasemapScratch.data(), opacityByte, m_tileSizePx
             );

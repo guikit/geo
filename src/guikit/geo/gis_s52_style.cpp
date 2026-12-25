@@ -1,4 +1,5 @@
 #include "gis_render_internal.hpp"
+#include "guikit/geo/geo_simd.hpp"
 #include "guikit/geo/polygon_triangulator.hpp"
 #include "keel/format.h"
 #include "keel/math.h"
@@ -593,30 +594,54 @@ void ClipRingToTileGuardBand(
     keel::f32 maxX = -1e30f;
     keel::f32 minY =  1e30f;
     keel::f32 maxY = -1e30f;
-    for (keel::usize i = 0; i < normRing.size(); ++i) {
-        const guikit::Vec2 ptPx = ProjectNorm3857PtToTilePx(
-            normRing[i], u0, v0, invSpanU, invSpanV, cell, crs, tileSizeF
-        );
-        const keel::f32 dx = ptPx.x - prevPx.x;
-        const keel::f32 dy = ptPx.y - prevPx.y;
-        if (i == 0 || i + 1 == normRing.size() || (dx * dx + dy * dy >= minDecimateSqPx)) {
-            scratchA.push_back(ptPx);
-            prevPx = ptPx;
-            if (ptPx.x < minX) minX = ptPx.x;
-            if (ptPx.x > maxX) maxX = ptPx.x;
-            if (ptPx.y < minY) minY = ptPx.y;
-            if (ptPx.y > maxY) maxY = ptPx.y;
-        }
-    }
-
-    if (scratchA.size() < 3) return;
-
     const keel::f32 kMinBound = -kTileGuardBandPx;
     const keel::f32 kMaxBound = tileSizeF + kTileGuardBandPx;
 
-    // Fast AABB Trivial Reject: all projected vertices lie strictly outside one of the 4 guard-band half-planes
-    if (maxX < kMinBound || minX > kMaxBound || maxY < kMinBound || minY > kMaxBound) {
-        return;
+#if defined(GUIKIT_GEO_WITH_HIGHWAY) && GUIKIT_GEO_WITH_HIGHWAY
+    if (crs == guikit::MapCrs::EPSG3857_WebMercator ||
+        (guikit::MapGrid::IsCylindricalCrs(crs) && cell.id.z >= 8)) {
+        scratchB.resize(normRing.size());
+        ProjectNormRingToTilePxHwy(
+            normRing.data(), scratchB.data(), normRing.size(),
+            u0, v0, invSpanU, invSpanV,
+            minX, maxX, minY, maxY
+        );
+        if (maxX < kMinBound || minX > kMaxBound || maxY < kMinBound || minY > kMaxBound) {
+            return;
+        }
+        for (keel::usize i = 0; i < scratchB.size(); ++i) {
+            const guikit::Vec2 ptPx = scratchB[i];
+            const keel::f32 dx = ptPx.x - prevPx.x;
+            const keel::f32 dy = ptPx.y - prevPx.y;
+            if (i == 0 || i + 1 == scratchB.size() || (dx * dx + dy * dy >= minDecimateSqPx)) {
+                scratchA.push_back(ptPx);
+                prevPx = ptPx;
+            }
+        }
+        if (scratchA.size() < 3) return;
+    } else
+#endif
+    {
+        for (keel::usize i = 0; i < normRing.size(); ++i) {
+            const guikit::Vec2 ptPx = ProjectNorm3857PtToTilePx(
+                normRing[i], u0, v0, invSpanU, invSpanV, cell, crs, tileSizeF
+            );
+            const keel::f32 dx = ptPx.x - prevPx.x;
+            const keel::f32 dy = ptPx.y - prevPx.y;
+            if (i == 0 || i + 1 == normRing.size() || (dx * dx + dy * dy >= minDecimateSqPx)) {
+                scratchA.push_back(ptPx);
+                prevPx = ptPx;
+                if (ptPx.x < minX) minX = ptPx.x;
+                if (ptPx.x > maxX) maxX = ptPx.x;
+                if (ptPx.y < minY) minY = ptPx.y;
+                if (ptPx.y > maxY) maxY = ptPx.y;
+            }
+        }
+        if (scratchA.size() < 3) return;
+        // Fast AABB Trivial Reject: all projected vertices lie strictly outside one of the 4 guard-band half-planes
+        if (maxX < kMinBound || minX > kMaxBound || maxY < kMinBound || minY > kMaxBound) {
+            return;
+        }
     }
 
     // Fast AABB Trivial Accept: all projected vertices lie completely inside the tile guard-band
@@ -846,6 +871,10 @@ void BlendPremulTileOntoOpaqueComposite(
     if (!numPxOpt) return;
     const keel::usize kNumPx = *numPxOpt;
 
+#if defined(GUIKIT_GEO_WITH_HIGHWAY) && GUIKIT_GEO_WITH_HIGHWAY
+    BlendPremulTileOntoOpaqueCompositeHwy(dst, src, layerOpacity, kNumPx);
+    return;
+#else
     if (layerOpacity == 255) {
         for (keel::usize i = 0; i < kNumPx; ++i) {
             const keel::u32 s = src[i];
@@ -883,6 +912,7 @@ void BlendPremulTileOntoOpaqueComposite(
             dst[i] = 0xFF000000u | (db << 16) | (dg << 8) | dr;
         }
     }
+#endif
 }
 
 void BlendStraightRgbaBasemapOntoComposite(
@@ -896,6 +926,10 @@ void BlendStraightRgbaBasemapOntoComposite(
     if (!numPxOpt) return;
     const keel::usize kNumPx = *numPxOpt;
 
+#if defined(GUIKIT_GEO_WITH_HIGHWAY) && GUIKIT_GEO_WITH_HIGHWAY
+    BlendStraightAlphaTileOntoOpaqueHwy(dst, src, basemapOpacity, kNumPx);
+    return;
+#else
     if (basemapOpacity == 255) {
         for (keel::usize i = 0; i < kNumPx; ++i) {
             const keel::u32 s = src[i];
@@ -932,6 +966,7 @@ void BlendStraightRgbaBasemapOntoComposite(
             dst[i] = 0xFF000000u | (db << 16) | (dg << 8) | dr;
         }
     }
+#endif
 }
 
 bool EmitCandidatesToTileCanvas(

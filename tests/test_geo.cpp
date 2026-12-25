@@ -1,5 +1,6 @@
 #include "guikit/guikit.hpp"
 #include "guikit/geo.hpp"
+#include "guikit/geo/geo_simd.hpp"
 #include "keel/http.h"
 #include "keel/json.h"
 #if defined(GUIKIT_HAS_BACKEND_THORVG) && GUIKIT_HAS_BACKEND_THORVG
@@ -1205,6 +1206,160 @@ static void TestGisGpuVectorTileCacheAndDirectBatching() {
     keel::println("  [PASS] TestGisGpuVectorTileCacheAndDirectBatching completed");
 }
 
+static void TestGeoHighwaySimdParity() {
+#if defined(GUIKIT_GEO_WITH_HIGHWAY) && GUIKIT_GEO_WITH_HIGHWAY
+    // 1. BlendPremulTileOntoOpaqueCompositeHwy (opacity 255 and translucent 180)
+    {
+        static constexpr keel::usize kN = 129u;
+        keel::Array<keel::u32> dstHwy, dstRef, src;
+        dstHwy.resize(kN);
+        dstRef.resize(kN);
+        src.resize(kN);
+        for (keel::usize i = 0u; i < kN; ++i) {
+            const keel::u32 base = 0xFF000000u | (keel::as<keel::u32>((i * 7u) & 0xFFu) << 16u) |
+                                   (keel::as<keel::u32>((i * 13u) & 0xFFu) << 8u) |
+                                   keel::as<keel::u32>((i * 29u) & 0xFFu);
+            dstHwy[i] = base;
+            dstRef[i] = base;
+            const keel::u32 a = (i % 5u == 0u) ? 0u : ((i % 5u == 1u) ? 255u : keel::as<keel::u32>((i * 37u) & 0xFFu));
+            const keel::u32 r = keel::min(a, keel::as<keel::u32>((i * 17u) & 0xFFu));
+            const keel::u32 g = keel::min(a, keel::as<keel::u32>((i * 41u) & 0xFFu));
+            const keel::u32 b = keel::min(a, keel::as<keel::u32>((i * 53u) & 0xFFu));
+            src[i] = (a == 0u) ? 0u : ((a << 24u) | (b << 16u) | (g << 8u) | r);
+        }
+        geo::detail::BlendPremulTileOntoOpaqueCompositeHwy(dstHwy.data(), src.data(), 255u, kN);
+        for (keel::usize i = 0u; i < kN; ++i) {
+            const keel::u32 s = src[i];
+            if (s == 0u) continue;
+            const keel::u32 sa = s >> 24u;
+            if (sa == 255u) {
+                dstRef[i] = s;
+            } else {
+                const keel::u32 d = dstRef[i];
+                const keel::u32 invA = 255u - sa;
+                const keel::u32 dr = keel::min(255u, (s & 0xFFu) + (((d & 0xFFu) * invA + 127u) >> 8u));
+                const keel::u32 dg = keel::min(255u, ((s >> 8u) & 0xFFu) + ((((d >> 8u) & 0xFFu) * invA + 127u) >> 8u));
+                const keel::u32 db = keel::min(255u, ((s >> 16u) & 0xFFu) + ((((d >> 16u) & 0xFFu) * invA + 127u) >> 8u));
+                dstRef[i] = 0xFF000000u | (db << 16u) | (dg << 8u) | dr;
+            }
+        }
+        for (keel::usize i = 0u; i < kN; ++i) {
+            CHECK(dstHwy[i] == dstRef[i]);
+        }
+
+        geo::detail::BlendPremulTileOntoOpaqueCompositeHwy(dstHwy.data(), src.data(), 180u, kN);
+        const keel::u32 op = 180u;
+        for (keel::usize i = 0u; i < kN; ++i) {
+            const keel::u32 s = src[i];
+            if (s == 0u) continue;
+            const keel::u32 sa = ((s >> 24u) * op + 127u) >> 8u;
+            if (sa == 0u) continue;
+            const keel::u32 sr = ((s & 0xFFu) * op + 127u) >> 8u;
+            const keel::u32 sg = (((s >> 8u) & 0xFFu) * op + 127u) >> 8u;
+            const keel::u32 sb = (((s >> 16u) & 0xFFu) * op + 127u) >> 8u;
+            const keel::u32 d = dstRef[i];
+            const keel::u32 invA = 255u - sa;
+            const keel::u32 dr = keel::min(255u, sr + (((d & 0xFFu) * invA + 127u) >> 8u));
+            const keel::u32 dg = keel::min(255u, sg + ((((d >> 8u) & 0xFFu) * invA + 127u) >> 8u));
+            const keel::u32 db = keel::min(255u, sb + ((((d >> 16u) & 0xFFu) * invA + 127u) >> 8u));
+            dstRef[i] = 0xFF000000u | (db << 16u) | (dg << 8u) | dr;
+        }
+        for (keel::usize i = 0u; i < kN; ++i) {
+            CHECK(dstHwy[i] == dstRef[i]);
+        }
+    }
+
+    // 2. BlendStraightAlphaTileOntoOpaqueHwy (opacity 160)
+    {
+        static constexpr keel::usize kN = 131u;
+        keel::Array<keel::u32> dstHwy, dstRef, src;
+        dstHwy.resize(kN);
+        dstRef.resize(kN);
+        src.resize(kN);
+        for (keel::usize i = 0u; i < kN; ++i) {
+            const keel::u32 base = 0xFF102030u + keel::as<keel::u32>(i * 3u);
+            dstHwy[i] = base;
+            dstRef[i] = base;
+            const keel::u32 a = (i % 4u == 0u) ? 0u : ((i % 4u == 1u) ? 255u : keel::as<keel::u32>((i * 43u) & 0xFFu));
+            src[i] = (a << 24u) | (keel::as<keel::u32>((i * 11u) & 0xFFu) << 16u) |
+                     (keel::as<keel::u32>((i * 23u) & 0xFFu) << 8u) |
+                     keel::as<keel::u32>((i * 31u) & 0xFFu);
+        }
+        geo::detail::BlendStraightAlphaTileOntoOpaqueHwy(dstHwy.data(), src.data(), 160u, kN);
+        const keel::u32 op = 160u;
+        for (keel::usize i = 0u; i < kN; ++i) {
+            const keel::u32 s = src[i];
+            const keel::u32 sa = ((s >> 24u) * op + 127u) >> 8u;
+            if (sa == 0u) continue;
+            const keel::u32 d = dstRef[i];
+            const keel::u32 invA = 255u - sa;
+            const keel::u32 dr = ((s & 0xFFu) * sa + (d & 0xFFu) * invA + 127u) >> 8u;
+            const keel::u32 dg = (((s >> 8u) & 0xFFu) * sa + ((d >> 8u) & 0xFFu) * invA + 127u) >> 8u;
+            const keel::u32 db = (((s >> 16u) & 0xFFu) * sa + ((d >> 16u) & 0xFFu) * invA + 127u) >> 8u;
+            dstRef[i] = 0xFF000000u | (db << 16u) | (dg << 8u) | dr;
+        }
+        for (keel::usize i = 0u; i < kN; ++i) {
+            CHECK(dstHwy[i] == dstRef[i]);
+        }
+    }
+
+    // 3. UpscaleParentTileQuadrantHwy & DownscaleChildTile2xHwy
+    {
+        static constexpr keel::u32 kSz = 16u;
+        keel::Array<keel::u32> src, up, down;
+        src.resize(kSz * kSz);
+        up.assign(kSz * kSz, 0u);
+        down.assign(kSz * kSz, 0u);
+        for (keel::u32 i = 0u; i < kSz * kSz; ++i) src[i] = 0xFF000000u | i;
+        geo::detail::UpscaleParentTileQuadrantHwy(up.data(), src.data(), kSz, 1, 1, 1);
+        CHECK(up[0] == src[8u * kSz + 8u]);
+        CHECK(up[kSz * kSz - 1u] == src[15u * kSz + 15u]);
+
+        // Shift 2 & 3 (z-2 and z-3 ancestor fallback)
+        for (keel::i32 sh = 2; sh <= 3; ++sh) {
+            geo::detail::UpscaleParentTileQuadrantHwy(up.data(), src.data(), kSz, 2, 1, sh);
+            const keel::u32 subSpan = kSz >> sh;
+            const keel::u32 qx = keel::as<keel::u32>(2 & ((1 << sh) - 1)) * subSpan;
+            const keel::u32 qy = keel::as<keel::u32>(1 & ((1 << sh) - 1)) * subSpan;
+            for (keel::u32 y = 0u; y < kSz; ++y) {
+                const keel::u32 sy = keel::min(kSz - 1u, qy + (y >> sh));
+                for (keel::u32 x = 0u; x < kSz; ++x) {
+                    const keel::u32 sx = keel::min(kSz - 1u, qx + (x >> sh));
+                    CHECK(up[y * kSz + x] == src[sy * kSz + sx]);
+                }
+            }
+        }
+
+        geo::detail::DownscaleChildTile2xHwy(down.data(), src.data(), kSz, 1, 0);
+        CHECK(down[0u * kSz + 8u] == src[0u]);
+        CHECK(down[0u * kSz + 9u] == src[2u]);
+        CHECK(down[7u * kSz + 15u] == src[14u * kSz + 14u]);
+    }
+
+    // 4. ProjectNormRingToTilePxHwy
+    {
+        keel::Array<Vec2> src, dst;
+        for (keel::usize i = 0u; i < 35u; ++i) {
+            src.push_back(Vec2{0.25f + keel::as<keel::f32>(i) * 0.01f, 0.5f - keel::as<keel::f32>(i) * 0.005f});
+        }
+        dst.resize(src.size());
+        keel::f32 mnX = 0.0f, mxX = 0.0f, mnY = 0.0f, mxY = 0.0f;
+        geo::detail::ProjectNormRingToTilePxHwy(src.data(), dst.data(), src.size(), 0.2f, 0.3f, 256.0f, 512.0f, mnX, mxX, mnY, mxY);
+        for (keel::usize i = 0u; i < src.size(); ++i) {
+            const keel::f32 ex = (src[i].x - 0.2f) * 256.0f;
+            const keel::f32 ey = (src[i].y - 0.3f) * 512.0f;
+            CHECK(keel::abs(dst[i].x - ex) < 1e-4f);
+            CHECK(keel::abs(dst[i].y - ey) < 1e-4f);
+        }
+        CHECK(keel::abs(mnX - dst[0].x) < 1e-4f);
+        CHECK(keel::abs(mxX - dst.back().x) < 1e-4f);
+        CHECK(keel::abs(mnY - dst.back().y) < 1e-4f);
+        CHECK(keel::abs(mxY - dst[0].y) < 1e-4f);
+    }
+    keel::println("  [PASS] TestGeoHighwaySimdParity completed");
+#endif
+}
+
 int main() {
     keel::println("[RUN] Testing GuiKit Geo module...");
 #if !defined(GUIKIT_HAS_BACKEND_THORVG) || !GUIKIT_HAS_BACKEND_THORVG
@@ -1223,6 +1378,7 @@ int main() {
     TestGisFeatureSelectionAndEmptyClickDeselect();
     TestGeoJsonKeelJsonRoundTripAndSaveToFile();
     TestGisGpuVectorTileCacheAndDirectBatching();
+    TestGeoHighwaySimdParity();
     if (g_failures == 0) {
         keel::println("[PASS] All GuiKit Geo tests passed successfully!");
         return 0;
