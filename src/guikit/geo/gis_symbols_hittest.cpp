@@ -893,8 +893,8 @@ keel::usize GisRenderEngine::EnforceFeatureRamBudget(
     keel::ArrayRef<geo::GeoLayer> layers,
     keel::usize maxResidentBytes,
     keel::u64 protectedTick,
-    keel::usize* outResidentFeatures,
-    keel::usize* outResidentBytes
+    keel::ValueSink<keel::usize> outResidentFeatures,
+    keel::ValueSink<keel::usize> outResidentBytes
 ) {
     keel::usize totalResidentBytes = 0;
     keel::usize totalResidentFeatures = 0;
@@ -1026,8 +1026,8 @@ keel::usize GisRenderEngine::EnforceFeatureRamBudget(
         }
     }
 
-    if (outResidentFeatures) *outResidentFeatures = totalResidentFeatures;
-    if (outResidentBytes) *outResidentBytes = totalResidentBytes;
+    outResidentFeatures.set(totalResidentFeatures);
+    outResidentBytes.set(totalResidentBytes);
     return evictedCount;
 }
 

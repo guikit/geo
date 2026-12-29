@@ -3,6 +3,7 @@
 #include "guikit/geo/geo_types.hpp"
 #include "keel/array.h"
 #include "keel/ref.h"
+#include "keel/sink.h"
 #include "keel/string.h"
 
 namespace guikit::geo {
@@ -69,7 +70,7 @@ public:
     [[nodiscard]] static bool SaveToFile(
         const GeoLayer& layer,
         keel::StringRef filePath,
-        keel::String* outError = nullptr
+        keel::StringSink outError = {}
     );
 
     /// Loads the built-in embedded hydrographic ENC / S-57 chart (`assets/geo/demo_bay.geojson`).

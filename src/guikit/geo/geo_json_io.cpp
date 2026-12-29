@@ -729,12 +729,13 @@ keel::String GeoJsonIO::SerializeLayer(const GeoLayer& layer, bool prettyPrint) 
     return out;
 }
 
-bool GeoJsonIO::SaveToFile(const GeoLayer& layer, keel::StringRef filePath, keel::String* outError) {
+bool GeoJsonIO::SaveToFile(const GeoLayer& layer, keel::StringRef filePath, keel::StringSink outError) {
     const keel::String json = SerializeLayer(layer, true);
     const keel::Error err = keel::fs_write_text_atomic(filePath, json.as_ref());
     if (err.is_err()) {
         if (outError) {
-            *outError = keel::format("Cannot write GeoJSON file '{}' ({})", filePath, keel::error_message(err));
+            const keel::String msg = keel::format("Cannot write GeoJSON file '{}' ({})", filePath, keel::error_message(err));
+            outError.assign(msg.as_ref());
         }
         return false;
     }

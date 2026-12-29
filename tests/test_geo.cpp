@@ -1016,7 +1016,7 @@ void TestGeoJsonKeelJsonRoundTripAndSaveToFile() {
     if (tmpDir.is_ok()) {
         const keel::PathBuf outPath = keel::path_join_buf(tmpDir->as_ref(), "harbor.geojson");
         keel::String saveErr;
-        CHECK(GeoJsonIO::SaveToFile(parsed.layer, outPath.as_ref(), &saveErr));
+        CHECK(GeoJsonIO::SaveToFile(parsed.layer, outPath.as_ref(), saveErr));
         CHECK(saveErr.empty());
 
         const GeoJsonResult fromDisk = GeoJsonIO::LoadFromFile(outPath.as_ref());
@@ -1024,7 +1024,7 @@ void TestGeoJsonKeelJsonRoundTripAndSaveToFile() {
 
         const keel::PathBuf badPath = keel::path_join_buf(tmpDir->as_ref(), "missing_subdir", "fail.geojson");
         keel::String failMsg;
-        CHECK(!GeoJsonIO::SaveToFile(parsed.layer, badPath.as_ref(), &failMsg));
+        CHECK(!GeoJsonIO::SaveToFile(parsed.layer, badPath.as_ref(), failMsg));
         CHECK(!failMsg.empty());
 
         keel::discard(keel::fs_remove_all(tmpDir->as_ref()));
@@ -1065,15 +1065,15 @@ static void TestGisGpuVectorTileCacheAndDirectBatching() {
             const keel::u32 ph = keel::max(1u, keel::round_u32(sz.y * scale));
             return f->w == pw && f->h == ph;
         }
-        [[nodiscard]] bool IsCachedLayerValidScaled(keel::u64 k, keel::u64 h, keel::u32* outW, keel::u32* outH) const noexcept override {
+        [[nodiscard]] bool IsCachedLayerValidScaled(keel::u64 k, keel::u64 h, keel::ValueSink<keel::u32> outW = {}, keel::ValueSink<keel::u32> outH = {}) const noexcept override {
             const auto* f = layers.get(k);
             if (!f || f->hash != h) return false;
-            if (outW) *outW = f->w;
-            if (outH) *outH = f->h;
+            outW.set(f->w);
+            outH.set(f->h);
             return true;
         }
         [[nodiscard]] bool DrawCachedLayer(keel::u64 k, keel::u64 h, Rect) override {
-            if (!IsCachedLayerValidScaled(k, h, nullptr, nullptr)) return false;
+            if (!IsCachedLayerValidScaled(k, h)) return false;
             ++drawCachedLayerCount;
             return true;
         }

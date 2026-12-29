@@ -4,6 +4,7 @@
 #include "guikit/geo/geo_types.hpp"
 #include "guikit/geo/map_view.hpp"
 #include "keel/ref.h"
+#include "keel/sink.h"
 #include "keel/smart_ptr.h"
 
 namespace guikit::geo {
@@ -122,8 +123,8 @@ public:
         keel::ArrayRef<GeoLayer> layers,
         keel::usize maxResidentBytes,
         keel::u64 protectedTick = keel::Limits<keel::u64>::kMax,
-        keel::usize* outResidentFeatures = nullptr,
-        keel::usize* outResidentBytes = nullptr
+        keel::ValueSink<keel::usize> outResidentFeatures = {},
+        keel::ValueSink<keel::usize> outResidentBytes = {}
     );
 
     /// Explicitly clears the offscreen vector tile cache (e.g., when layers are reloaded or modified).

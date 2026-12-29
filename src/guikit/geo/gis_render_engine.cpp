@@ -1489,8 +1489,8 @@ GisRenderStats GisRenderEngine::RenderLayers(
             layers,
             maxResidentBytes,
             s_frameCounter,
-            &s_lastResidentFeatures,
-            &s_lastResidentBytes
+            s_lastResidentFeatures,
+            s_lastResidentBytes
         );
     }
     stats.residentFeatureCount = s_lastResidentFeatures;
